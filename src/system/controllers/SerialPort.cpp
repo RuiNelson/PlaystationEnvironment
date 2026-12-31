@@ -8,8 +8,7 @@
 #include <algorithm>
 
 namespace {
-/// From the end of a byte until the device pulls /ACK, and for how long.
-constexpr Scheduler::Cycles kAcknowledgeDelay  = 170;
+/// For how long a device pulls /ACK.
 constexpr Scheduler::Cycles kAcknowledgeLength = 100;
 constexpr std::size_t       kBufferSize        = 8;
 } // namespace
@@ -70,9 +69,12 @@ void SerialPort::byteDone() {
     if (selected_ >= 0)
         for (SerialDevice *device : devices_[static_cast<std::size_t>(selected_)])
             if (device) { // on one wire, where a zero wins
-                const auto [data, acknowledge] = device->exchange(sent);
-                reply.data &= data;
-                reply.acknowledge = reply.acknowledge || acknowledge;
+                const SerialDevice::Reply one = device->exchange(sent);
+                reply.data &= one.data;
+                if (one.acknowledge) {
+                    reply.acknowledge = true;
+                    reply.delay       = one.delay;
+                }
             }
     if ((control_ & (Select | ReceiveEnable)) != 0) {
         if (received_.size() == kBufferSize)
@@ -83,7 +85,7 @@ void SerialPort::byteDone() {
             interrupt();
     }
     if (reply.acknowledge)
-        scheduler_.schedule(Scheduler::Event::SerialAcknowledge, scheduler_.now() + kAcknowledgeDelay);
+        scheduler_.schedule(Scheduler::Event::SerialAcknowledge, scheduler_.now() + reply.delay);
     if ((control_ & TransmitInterrupt) != 0)
         interrupt();
     tryStart();

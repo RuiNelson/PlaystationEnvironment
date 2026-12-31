@@ -4,6 +4,7 @@
 #include "system/cdrom/CDROM.hpp"
 #include "system/cpu/Executable.hpp"
 #include "system/controllers/Controllers.hpp"
+#include "system/controllers/MemoryCard.hpp"
 #include "system/controllers/Pad.hpp"
 #include "system/controllers/SerialPort.hpp"
 #include "system/cpu/InterruptController.hpp"
@@ -205,6 +206,22 @@ class PlaystationEnvironment {
     Pad &pad(unsigned port) {
         return pads_[port & 1];
     }
+    /// Puts a memory card in slot 0 or 1: a raw image of 128 KiB. Without such a file it
+    /// is a new card, and the file is made once something is saved on it. Later changes
+    /// are written to it about half a second after the last one, and when boot() ends.
+    /// False when the file is something else or is in the other slot; the slot is then
+    /// empty. Any time, any thread.
+    bool insertMemoryCard(unsigned slot, const std::string &path);
+    /// Takes the card out, with its file up to date. False when that could not be
+    /// written; the card then stays.
+    bool removeMemoryCard(unsigned slot);
+    /// Writes changes to the files now. False when one could not be written; it is
+    /// tried again later.
+    bool saveMemoryCards();
+    /// The card in slot 0 or 1. Needs the scheduler's lock.
+    MemoryCard &memoryCard(unsigned slot) {
+        return memoryCards_[slot & 1];
+    }
     /// Part of the CPU: for the CPU thread only.
     GTE &gte() {
         return gte_;
@@ -273,10 +290,21 @@ class PlaystationEnvironment {
     private:
     struct RestartSignal {};
 
+    /// The image file of a memory card.
+    struct CardFile {
+        std::string                           path;      ///< empty for none
+        std::uint64_t                         saved = 0; ///< MemoryCard::changes() that are in it
+        std::uint64_t                         seen  = 0;
+        std::chrono::steady_clock::time_point since{};   ///< when seen last went up, or saving failed
+        bool                                  failed = false;
+    };
+
     void powerOn(bool isRestart);
     void powerOff();
     void onVBlank();
     void plugPads();
+    bool saveMemoryCard(unsigned slot);
+    void saveSettledMemoryCards();
     void updateSpeed();
     void logStatus();
     void handleKey(const SDL_KeyboardEvent &key);
@@ -305,6 +333,9 @@ class PlaystationEnvironment {
     GTE                 gte_;
     Controllers         controllers_;
     std::array<Pad, 2>  pads_;
+    std::array<MemoryCard, 2> memoryCards_;
+    std::array<CardFile, 2>   cardFiles_;
+    std::mutex                cardFilesMutex_; ///< taken before the scheduler's lock
     SerialPort          serialPort_;
     double              speed_          = 1; ///< of the clock, against the console's
     std::uint32_t       padsConfigured_ = 0; ///< Controllers::configurationGeneration() they follow

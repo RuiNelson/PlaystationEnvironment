@@ -46,6 +46,7 @@ struct Settings {
     unsigned                           frames = 300;
     std::optional<Marker>              until;
     std::vector<PadEvent>              pad;
+    std::string                        card; ///< an image to put in slot 0
     bool                               analog  = false;
     bool                               verbose = false;
     std::map<std::string, std::string> options;
@@ -199,6 +200,8 @@ const std::map<std::string, unsigned, std::less<>> kButtons = {
                  "  --pad FRAME:BUTTONS     hold these buttons from FRAME on: names joined with +, or none.\n"
                  "                          Add :LX,LY,RX,RY (-1 to 1) for the sticks. Repeatable\n"
                  "  --analog                plug in a DualShock instead of a digital pad\n"
+                 "  --card FILE             put this memory card image in slot 0 instead of a new card.\n"
+                 "                          The file stays as it is: see card.bin in the output\n"
                  "  --option KEY=VALUE      set a core option, for example beetle_psx_region=pal\n"
                  "  --output DIR            where to write (default beetle-out)\n"
                  "  --core PATH             another build of the core\n"
@@ -281,6 +284,8 @@ void parseArguments(int argc, char **argv) {
             settings.pad.push_back(parsePad(value()));
         else if (argument == "--analog")
             settings.analog = true;
+        else if (argument == "--card")
+            settings.card = value();
         else if (argument == "--option") {
             const std::string text = value();
             const auto        at   = text.find('=');
@@ -452,6 +457,8 @@ int main(int argc, char **argv) {
     CORE(retro_get_system_av_info);
     CORE(retro_set_controller_port_device);
     CORE(retro_run);
+    CORE(retro_get_memory_data);
+    CORE(retro_get_memory_size);
 
     retro_set_environment(environment);
     retro_set_video_refresh(videoRefresh);
@@ -466,6 +473,13 @@ int main(int argc, char **argv) {
     game.path = content.c_str();
     if (!retro_load_game(&game))
         fail("Beetle could not load " + content);
+    auto *const       card     = static_cast<char *>(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));
+    const std::size_t cardSize = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+    if (!settings.card.empty()) {
+        std::ifstream in(settings.card, std::ios::binary);
+        if (!card || !in.read(card, static_cast<std::streamsize>(cardSize)))
+            fail("not a memory card image: " + settings.card);
+    }
     // Beetle's DualShock, from the pads it lists; a plain RetroPad is the digital one.
     retro_set_controller_port_device(
         0, settings.analog ? RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1) : unsigned{RETRO_DEVICE_JOYPAD});
@@ -500,6 +514,8 @@ int main(int argc, char **argv) {
         writePicture();
     writeFile("ram.bin", ram->ptr, ram->len);
     writeFile("scratchpad.bin", scratchpad->ptr, scratchpad->len);
+    if (card)
+        writeFile("card.bin", card, cardSize);
     writeSound(info.timing.sample_rate);
     std::printf("frames=%u picture=%ux%u sound=%zu rate=%.0f%s\n", frame, pictureWidth, pictureHeight,
                 sound.size() / 2, info.timing.sample_rate,

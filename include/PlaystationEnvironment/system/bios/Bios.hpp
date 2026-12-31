@@ -2,6 +2,7 @@
 
 #include "data_types.hpp"
 #include "system/cdrom/DiscImage.hpp"
+#include "system/controllers/MemoryCard.hpp"
 
 #include <array>
 #include <functional>
@@ -27,8 +28,7 @@ class SystemMemory;
  * jump tables, which can be patched, the table of tables at 100h, and the
  * event, thread and exception blocks it leads to.
  *
- * Functions that are not there are logged once by name and return 0. Memory cards
- * are among them for now.
+ * Functions that are not there are logged once by name and return 0.
  */
 class Bios {
     public:
@@ -136,11 +136,15 @@ class Bios {
 
     // Files, programs and the disc drive
     struct OpenFile {
-        bool   used     = false;
-        int    sector   = 0;
-        p_word size     = 0;
-        p_word position = 0;
-        p_word error    = 0;
+        enum class Device : p_byte { None, Disc, Card };
+
+        Device device       = Device::None; ///< None when it is not open
+        p_word port         = 0;            ///< of the card
+        bool   asynchronous = false;
+        int    sector       = 0; ///< on the disc; on a card the file's first block, from 0
+        p_word size         = 0;
+        p_word position     = 0;
+        p_word error        = 0;
     };
     /// Commands for the drive, one after the other.
     struct DiscWork {
@@ -165,7 +169,8 @@ class Bios {
     p_word                     discFunction(unsigned number, p_word a0, p_word a1, p_word a2);
     OpenFile                  *file(p_word handle);
     p_word                     failFile(p_word error);
-    p_word                     openFile(p_word name);
+    p_word                     addFile(const OpenFile &open);
+    p_word                     openFile(p_word name, p_word mode);
     p_word                     readFile(p_word handle, p_word to, p_word length);
     p_word                     seekFile(p_word handle, p_word offset, p_word from);
     p_word                     closeFile(p_word handle);
@@ -174,6 +179,73 @@ class Bios {
     bool                       loadProgram(p_word name, p_word header, bool body);
     void                       execute(p_word header, p_word a0, p_word a1);
     void                       loadAndExecute(p_word name, p_word stack, p_word offset);
+
+    // Memory cards. A port is 00h or 10h, for slot 0 or 1.
+    struct CardSlot {
+        enum class What : p_byte { Look, Read, Write };
+        /// What a program has started and is told the end of by an event.
+        enum class Job : p_byte { None, Look, Load, Format, File };
+
+        p_byte             status = 1; ///< for _card_status()
+        What               what   = What::Look;
+        p_word             port = 0, sector = 0;
+        p_word             address = 0; ///< in RAM; 0 to use only data
+        MemoryCard::Sector data{};
+        bool               anyCard = false; ///< a new one too, after _new_card()
+        p_word             result = 0; ///< the event's spec
+        Job                job    = Job::None;
+        p_word             handle = 0; ///< of Job::File
+        p_word             left   = 0; ///< sectors, with the one under way
+    };
+    /// One of the 15 in the directory.
+    struct CardEntry {
+        p_byte      state = 0xA0; ///< free
+        p_word      size  = 0;    ///< only in a file's first block, as the name
+        p_half      next  = 0xFFFF;
+        std::string name;
+
+        MemoryCard::Sector sector() const;
+    };
+    using CardDirectory = std::array<CardEntry, 15>;
+    struct CardPath {
+        p_word      port;
+        std::string name;
+    };
+    enum class CardChange : p_byte { Erase, Undelete, Rename };
+
+    void   resetCards();
+    bool   startCard(p_word port, CardSlot::What what, p_word sector, p_word address, const MemoryCard::Sector &data = {});
+    void   stepCards();
+    p_word waitForCard(p_word port);
+    p_word readCard(p_word port, p_word sector, p_word address);
+    p_word writeCard(p_word port, p_word sector, const MemoryCard::Sector &data);
+    void   clearCardEvents();
+    void   endCardJob(CardSlot &slot, p_word spec);
+    void   continueCardJob(CardSlot &slot);
+    bool   lookAtCard(p_word port);
+    bool   loadCard(p_word port);
+
+    static MemoryCard::Sector formattedSector(unsigned number);
+    CardDirectory             cardDirectory(p_word port);
+    static std::vector<int>   cardBlocks(const CardDirectory &entries, int first);
+    static int  findOnCard(const CardDirectory &entries, const std::string &name, bool deleted, int from = 0);
+    bool        writeCardEntries(p_word port, const CardDirectory &entries, const std::vector<int> &blocks);
+    p_word      cardSector(const OpenFile &open);
+
+    static std::optional<CardPath> cardPath(const std::string &name);
+    bool   openCard(p_word port);
+    bool   prepareCard(p_word port);
+    bool   formatCard(p_word port);
+    p_word openCardFile(const CardPath &path, p_word mode);
+    p_word transferCardFile(p_word handle, p_word address, p_word length, bool toCard);
+    p_word changeCardFile(CardChange change, p_word name, p_word newName = 0);
+    p_word formatDevice(p_word name);
+    p_word firstCardFile(const CardPath &path, p_word entry);
+    p_word nextCardFile(p_word entry);
+    void   initCards();
+    void   startCards();
+    p_word cardFunction(unsigned number, p_word a0, p_word a1, p_word a2);
+    p_word testCard(p_word port);
 
     // Pads
     void   initPads(p_word first, p_word firstSize, p_word second, p_word secondSize);
@@ -209,4 +281,15 @@ class Bios {
     std::optional<DiscWork>      discWork_;
     std::array<p_byte, 2>        discError_{};
     std::set<std::string>        reportedNames_;
+
+    std::array<CardSlot, 2> cards_{};
+    unsigned                cardTurn_     = 0; ///< the slot looked at last
+    std::uint64_t           cardFrame_    = 0; ///< when that was
+    p_word                  cardPort_     = 0;
+    bool                    allowNewCard_ = false; ///< for the next sector
+    bool                    cardFormat_   = false; ///< cards that are not formatted get so
+    bool                    cardPads_     = false; ///< StartCARD2 starts the pads too
+    bool                    cardsStarted_ = false;
+    bool                    findDeleted_  = false;
+    std::optional<p_word>   searchCard_; ///< firstfile's port, if it was for a card
 };

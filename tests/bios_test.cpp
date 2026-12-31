@@ -325,7 +325,7 @@ void jumpsAndTables() {
     CHECK_EQUAL(rig.cpu.pc, kCode);
     CHECK(rig.console.bios().call(old) == Bios::Flow::Return);
 
-    CHECK_EQUAL(rig.call(0xA0, 0xAB, {0}), 0u); // not there: 0, and no harm done
+    CHECK_EQUAL(rig.call(0xA0, 0x32, {0}), 0u); // not there: 0, and no harm done
     CHECK(Bios::nameOf(0xA0, 0x3F) == "A(3Fh) printf");
     CHECK(!Bios::isEntry(0x80010000));
 }
@@ -486,9 +486,234 @@ void discPrograms() {
     CHECK_EQUAL(console.memory().readWord(0x80050000), 2u);
 }
 
+// ── Memory cards ─────────────────────────────────────────────────────────────
+
+struct CardRig : Rig {
+    static constexpr p_word kData = 0x80100000, kBack = 0x80110000;
+
+    CardRig() {
+        insert();
+        for (p_word i = 0; i < 0x8000; i += 4)
+            memory.writeWord(kData + i, i * 0x01010101 + 1);
+        call(0xB0, 0x4A, {1});
+        call(0xB0, 0x4B);
+    }
+    MemoryCard &card() {
+        return console.memoryCard(0);
+    }
+    void insert(MemoryCard::Image image = MemoryCard::formatted()) {
+        const auto guard = console.scheduler().lock();
+        card().insert(std::move(image));
+    }
+    p_word open(std::string_view name, p_word mode) {
+        return call(0xB0, 0x32, {text(name), mode});
+    }
+    p_word create(std::string_view name, p_word blocks) {
+        const p_word handle = open(name, 0x200 | blocks << 16);
+        return handle == 0xFFFFFFFF ? handle : call(0xB0, 0x36, {handle});
+    }
+    p_word error() {
+        return call(0xB0, 0x54);
+    }
+    p_word event(p_word eventClass, p_word spec) {
+        const p_word handle = call(0xB0, 0x08, {eventClass, spec, 0x2000, 0});
+        call(0xB0, 0x0C, {handle});
+        return handle;
+    }
+    /// Lets the program loop until an event has come, or for four seconds.
+    bool wait(p_word event) {
+        const p_word loop = code({0x1000FFFF, kNop});
+        for (int frame = 0; frame < 240; ++frame) {
+            cpu.pc = loop;
+            console.runFrames(1);
+            if (call(0xB0, 0x0B, {event}) == 1)
+                return true;
+        }
+        return false;
+    }
+    std::string names(std::string_view pattern) {
+        constexpr p_word kEntry = 0x80040000;
+        std::string      all;
+        for (p_word found = call(0xB0, 0x42, {text(pattern), kEntry}); found != 0; found = call(0xB0, 0x43, {kEntry}))
+            all += textAt(kEntry) + ' ';
+        return all;
+    }
+};
+
+void cardFiles() {
+    CardRig rig;
+    const std::uint64_t before = rig.console.gameUptimeFrames();
+    CHECK_EQUAL(rig.create("bu00:A", 1), 2u);
+    const std::uint64_t took = rig.console.gameUptimeFrames() - before;
+    CHECK(took >= 70 && took <= 90); // the directory of a new card, at a sector every 2 frames
+    CHECK_EQUAL(rig.create("bu00:B", 2), 2u);
+    CHECK_EQUAL(rig.create("bu00:C", 1), 2u);
+    CHECK_EQUAL(rig.create("bu00:B", 1), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.error(), 0x11u);
+    CHECK_EQUAL(rig.create("bu00:D", 12), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.error(), 0x1Cu);
+    CHECK_EQUAL(rig.open("bu00:E", 1), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.error(), 0x02u);
+    CHECK_EQUAL(rig.open("bu10:A", 1), 0xFFFFFFFFu); // no card
+    CHECK_EQUAL(rig.error(), 0x10u);
+    CHECK_EQUAL(rig.open("bu01:A", 1), 0xFFFFFFFFu); // no multitap
+
+    // In pieces: D gets B's blocks and the ones after C.
+    CHECK_EQUAL(rig.call(0xB0, 0x45, {rig.text("bu00:B")}), 1u);
+    CHECK_EQUAL(rig.create("bu00:D", 4), 2u);
+    const auto directory = [&rig](unsigned block) { return rig.card().readSector(block); };
+    CHECK((directory(2)[0] == 0x51 && directory(2)[5] == 0x80 && directory(2)[8] == 2 && directory(2)[0x0A] == 'D'));
+    CHECK((directory(3)[0] == 0x52 && directory(3)[8] == 4 && directory(3)[0x0A] == 0));
+    CHECK((directory(5)[0] == 0x52 && directory(5)[8] == 5));
+    CHECK((directory(6)[0] == 0x53 && directory(6)[8] == 0xFF && directory(6)[9] == 0xFF));
+    for (unsigned i = 0; i < 16; ++i)
+        CHECK(MemoryCard::sealed(directory(i)));
+    const p_word handle = rig.open("bu00:D", 3);
+    CHECK_EQUAL(rig.call(0xB0, 0x35, {handle, CardRig::kData, 0x8000}), 0x8000u);
+    CHECK_EQUAL(rig.card().readSector(5 * 64)[4], rig.memory.readByte(CardRig::kData + 0x4004));
+    CHECK_EQUAL(rig.card().readSector(4 * 64)[4], 0); // C's
+    CHECK_EQUAL(rig.call(0xB0, 0x33, {handle, 0x3F80, 0}), 0x3F80u);
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, CardRig::kBack, 0x100}), 0x100u);
+    for (p_word i = 0; i < 0x100; ++i)
+        CHECK_EQUAL(rig.memory.readByte(CardRig::kBack + i), rig.memory.readByte(CardRig::kData + 0x3F80 + i));
+
+    // Whole sectors only, and not past the end
+    CHECK_EQUAL(rig.call(0xB0, 0x35, {handle, CardRig::kData, 0x81}), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.call(0xB0, 0x55, {handle}), 0x16u);
+    CHECK_EQUAL(rig.call(0xB0, 0x3B, {'x', handle}), 0xFFFFFFFFu);
+    rig.call(0xB0, 0x33, {handle, 0x7F80, 0});
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, CardRig::kBack, 0x100}), 0x80u);
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, CardRig::kBack, 0x80}), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.call(0xB0, 0x36, {handle}), handle);
+
+    // Also with the CPU's interrupts off
+    rig.cpu.status = 0;
+    CHECK_EQUAL(rig.create("bu00:F", 1), 2u);
+    CHECK(rig.names("bu00:*") == "A D C F ");
+}
+
+void cardDirectory() {
+    CardRig rig;
+    for (const char *name : {"bu00:GAME1", "bu00:GAME22", "bu00:OTHER"})
+        rig.create(name, 2);
+    CHECK(rig.names("bu00:GAME*") == "GAME1 GAME22 ");
+    CHECK(rig.names("bu00:?????") == "GAME1 OTHER ");
+    CHECK(rig.names("bu00:") == "GAME1 GAME22 OTHER ");
+    CHECK(rig.names("bu10:*").empty());
+
+    const auto change = [&rig](unsigned number, std::string_view name) { return rig.call(0xB0, number, {rig.text(name)}); };
+    CHECK_EQUAL(change(0x45, "bu00:GAME22"), 1u);
+    CHECK_EQUAL(rig.card().readSector(3)[0], 0xA1);
+    CHECK_EQUAL(rig.card().readSector(4)[0], 0xA3);
+    CHECK_EQUAL(change(0x45, "bu00:GAME22"), 0u);
+    CHECK_EQUAL(rig.error(), 0x02u);
+    CHECK(rig.names("bu00:*") == "GAME1 OTHER ");
+    rig.call(0xC0, 0x1A, {1});
+    CHECK_EQUAL(rig.call(0xC0, 0x1D), 1u);
+    CHECK(rig.names("bu00:*") == "GAME22 "); // the deleted ones
+    rig.call(0xC0, 0x1A, {0});
+    CHECK_EQUAL(change(0x46, "bu00:GAME22"), 1u);
+    CHECK_EQUAL(change(0x46, "bu00:GAME22"), 0u);
+    CHECK_EQUAL(rig.card().readSector(4)[0], 0x53);
+    // Not when a new file has taken a part of it.
+    change(0x45, "bu00:GAME22");
+    rig.create("bu00:SMALL", 1);
+    CHECK_EQUAL(change(0x46, "bu00:GAME22"), 0u);
+    CHECK(rig.names("bu00:*") == "GAME1 SMALL OTHER ");
+
+    const auto rename = [&rig](std::string_view from, std::string_view to) {
+        return rig.call(0xB0, 0x44, {rig.text(from), rig.text(to, kText + 0x40)});
+    };
+    CHECK_EQUAL(rename("bu00:GAME1", "bu00:SMALL"), 0u);
+    CHECK_EQUAL(rig.error(), 0x11u);
+    CHECK_EQUAL(rename("bu00:GAME1", "bu10:NEW"), 0u);
+    CHECK_EQUAL(rig.error(), 0x12u);
+    CHECK_EQUAL(rename("bu00:GAME1", "bu00:NEW"), 1u);
+    CHECK(rig.names("bu00:*") == "NEW SMALL OTHER ");
+
+    CHECK_EQUAL(change(0x41, "bu00:"), 1u);
+    CHECK(rig.names("bu00:*").empty());
+    CHECK_EQUAL(change(0x41, "bu10:"), 0u);
+    CHECK_EQUAL(change(0x41, "cdrom:"), 0u);
+}
+
+void cardEvents() {
+    CardRig      rig;
+    const p_word done = rig.event(0xF4000001, 4), isNew = rig.event(0xF4000001, 0x2000), none = rig.event(0xF4000001, 0x100);
+    const p_word sector = rig.event(0xF0000011, 4);
+    CHECK_EQUAL(rig.call(0xA0, 0xAB, {0}), 1u);
+    CHECK_EQUAL(rig.call(0xA0, 0xAB, {0}), 0u); // busy
+    CHECK_EQUAL(rig.call(0xB0, 0x5C, {0}), 0x08u);
+    CHECK(rig.wait(isNew));
+    CHECK_EQUAL(rig.call(0xA0, 0xAF, {0}), 1u); // _card_clear
+    CHECK(rig.wait(sector));
+    CHECK_EQUAL(rig.call(0xA0, 0xAB, {0}), 1u);
+    CHECK(rig.wait(done));
+    CHECK_EQUAL(rig.call(0xA0, 0xAB, {0x10}), 1u);
+    CHECK(rig.wait(none));
+    CHECK_EQUAL(rig.call(0xB0, 0x5D, {1}), 0x11u);
+
+    // Writing a file without waiting for it
+    rig.create("bu00:FILE", 1);
+    const p_word handle = rig.open("bu00:FILE", 0x8002);
+    const p_word file   = rig.event(handle, 4);
+    rig.call(0xB0, 0x0B, {done});
+    CHECK_EQUAL(rig.call(0xB0, 0x35, {handle, CardRig::kData, 0x200}), 0u);
+    CHECK_EQUAL(rig.call(0xB0, 0x35, {handle, CardRig::kData, 0x200}), 0xFFFFFFFFu); // one at a time
+    CHECK_EQUAL(rig.call(0xB0, 0x36, {handle}), 0xFFFFFFFFu);
+    CHECK(rig.wait(done));
+    CHECK_EQUAL(rig.call(0xB0, 0x0B, {file}), 1u);
+    CHECK_EQUAL(rig.card().readSector(67)[4], rig.memory.readByte(CardRig::kData + 0x184));
+    // Taken out in between
+    rig.call(0xB0, 0x35, {handle, CardRig::kData, 0x200});
+    {
+        const auto guard = rig.console.scheduler().lock();
+        rig.card().remove();
+    }
+    CHECK(rig.wait(none));
+    CHECK_EQUAL(rig.call(0xB0, 0x36, {handle}), handle);
+
+    // Another one: not formatted, unless the kernel is told to do that
+    rig.insert(MemoryCard::Image(MemoryCard::kSize, 0xFF));
+    CHECK_EQUAL(rig.open("bu00:FILE", 1), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.error(), 0x10u);
+    rig.call(0xA0, 0xAF, {0});
+    rig.call(0xB0, 0x5D, {0});
+    CHECK_EQUAL(rig.call(0xA0, 0xAC, {0}), 1u);
+    CHECK(rig.wait(isNew));
+    rig.call(0xA0, 0xAD, {1});
+    CHECK_EQUAL(rig.call(0xA0, 0xAC, {0}), 1u);
+    CHECK(rig.wait(done));
+    CHECK_EQUAL(rig.card().readSector(0)[0], 'M');
+    CHECK_EQUAL(rig.create("bu00:FILE", 15), 2u);
+}
+
+/// A sector that the card says is broken is in another place.
+void brokenSector() {
+    CardRig rig;
+    rig.create("bu00:FILE", 1);
+    MemoryCard::Sector entry{0x42, 0, 0, 0}, spare;
+    MemoryCard::seal(entry);
+    spare.fill(0x77);
+    rig.card().writeSector(18, entry);
+    rig.card().writeSector(38, spare);
+    const p_word handle = rig.open("bu00:FILE", 3);
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, CardRig::kBack, 0x200}), 0x200u);
+    CHECK_EQUAL(rig.memory.readByte(CardRig::kBack + 0x100), 0x77);
+    CHECK_EQUAL(rig.memory.readByte(CardRig::kBack + 0x180), 0);
+    rig.call(0xB0, 0x33, {handle, 0x100, 0});
+    CHECK_EQUAL(rig.call(0xB0, 0x35, {handle, CardRig::kData, 0x80}), 0x80u);
+    CHECK_EQUAL(rig.card().readSector(38)[0], 1);
+    CHECK_EQUAL(rig.card().readSector(0x42)[0], 0);
+}
+
 } // namespace
 
 int main() {
+    cardFiles();
+    cardDirectory();
+    cardEvents();
+    brokenSector();
     files();
     discEvents();
     discPrograms();

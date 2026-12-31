@@ -130,6 +130,7 @@ void RecompiledEnvironment::confirmSpeculative(p_word address) {
 }
 
 void RecompiledEnvironment::reportUnhandledDispatch(p_word address) {
+    saveMemoryCards(); // the process ends here
     Logger::flush();
     const Overlays::Overlay *overlay = overlays_.at(address);
     const std::string        suffix  = overlay ? " " + overlay->name : "";

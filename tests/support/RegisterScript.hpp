@@ -313,7 +313,7 @@ std::string talkToPad(PlaystationEnvironment &console, p_word port, const std::s
         char text[3];
         std::snprintf(text, sizeof text, "%02X", memory.readByte(0x1F801040));
         reply += text;
-        int patience = 100;
+        int patience = 2000; // a memory card takes 31000 cycles to find a sector
         while (--patience != 0 && (memory.readWord(0x1F801070) & 0x80) == 0)
             advance(20);
         if (patience == 0)
@@ -418,6 +418,11 @@ inline int replayRegisterScript(HeadlessConsole &console, const std::string &pat
             text >> equals >> level;
             console.spu().setNoiseLevel(static_cast<p_half>(level));
             memory.writeHalf(0x1F801DAA, 0xC000);
+            continue;
+        }
+        if (name == "card") {
+            const auto guard = console.scheduler().lock();
+            console.memoryCard(0).insert(MemoryCard::formatted());
             continue;
         }
         if (name == "disc") {

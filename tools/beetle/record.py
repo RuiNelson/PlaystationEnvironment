@@ -23,6 +23,8 @@ A script is a text file, one operation per line; addresses and values are hex:
     plugged analog cross+up 1,0,0,-1 what is in port 0, for the whole script: a
                                      digital or an analog pad, the buttons held
                                      (or none) and the sticks. Digital otherwise
+    card                             there is a new, formatted memory card in slot 0 for the
+                                     whole script. "pad 0 8152..." talks to it
     sram 1000 0102AABB...            write to sound RAM, an even number of bytes
     sread 1000 40 = 1A2B3C4D         read 40h halfwords of it back, by DMA: a multiple
                                      of 20h. Their CRC-32 is recorded
@@ -160,6 +162,8 @@ def parse(path: Path) -> tuple[list[str], bytes, list[tuple[int, re.Match[str]]]
                 operation = (CODES["mdec"], int(match["command"], 16), len(words), wanted, *words)
                 if wanted:
                     reads.append((index, match))
+            elif fields == ["card"]:
+                continue  # Beetle always has it
             elif fields == ["disc"]:
                 options += ["disc"]
                 continue

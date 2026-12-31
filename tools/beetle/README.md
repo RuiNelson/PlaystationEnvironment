@@ -23,8 +23,8 @@ cmake --build build-beetle
 build-beetle/beetle_run --frames 200 --pad 100:cross+up --output beetle-out program.exe
 ```
 
-It writes `picture.png` (the last one), `ram.bin`, `scratchpad.bin` and
-`sound.wav`. `--help` lists the rest. Beetle's built-in OpenBIOS is used, so no
+It writes `picture.png` (the last one), `ram.bin`, `scratchpad.bin`, `sound.wav` and
+`card.bin`, the memory card in slot 0. `--help` lists the rest. Beetle's built-in OpenBIOS is used, so no
 BIOS file is needed.
 
 Two things to know:
@@ -57,6 +57,9 @@ makes one of the CD-XA example.
 To have them among the tests, configure the library with
 `-DPLAYSTATION_ENVIRONMENT_BEETLE_RUN=.../beetle_run` and
 `-DPLAYSTATION_ENVIRONMENT_TEST_PROGRAMS=.../programs`, both as full paths.
+
+`programs/cards` is one of our own: it tries the kernel's memory card functions and shows
+what they answer. It takes a while: compare it with `--frame 800`.
 
 ## Record register behaviour
 

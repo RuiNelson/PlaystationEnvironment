@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the PSn00bSDK examples that this library can run so far, for compare.py
-# and the program tests.
+# Builds the PSn00bSDK examples that this library can run so far, and the programs in
+# programs/, for compare.py and the program tests.
 #
 #   build_examples.sh OUTPUT [SDK [TEST_DISC]]     SDK defaults to ~/.local/psn00bsdk
 #
@@ -16,9 +16,11 @@ export PATH
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
-for example in beginner/hello graphics/gte graphics/balls demos/n00bdemo sound/vagsample io/pads mdec/mdecimage; do
+for example in cards beginner/hello graphics/gte graphics/balls demos/n00bdemo sound/vagsample io/pads mdec/mdecimage; do
     name=$(basename "$example")
-    cp -R "$sdk/share/psn00bsdk/examples/$example" "$work/$name-source"
+    from=$sdk/share/psn00bsdk/examples/$example
+    [ -d "$from" ] || from=$(dirname "$0")/programs/$example # one of our own
+    cp -R "$from" "$work/$name-source"
     # It waits for the SPU's busy flag between two uploads, which Beetle never sets:
     # there the second would start inside the first. So also wait for the DMA.
     [ "$name" != vagsample ] || sed -i.orig \

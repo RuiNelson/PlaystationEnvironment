@@ -241,7 +241,7 @@ std::vector<p_byte> talk(Pad &pad, std::vector<p_byte> bytes) {
     bytes.insert(bytes.begin(), 0x01);
     pad.select(true);
     for (const p_byte byte : bytes) {
-        const auto [data, more] = pad.exchange(byte);
+        const auto [data, more, delay] = pad.exchange(byte);
         reply.push_back(data);
         if (!more)
             break;

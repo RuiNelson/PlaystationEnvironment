@@ -39,6 +39,7 @@ PlaystationEnvironment::PlaystationEnvironment(Display::Synchronization synchron
     memory_.mapDevice(SerialPort::kBase, SerialPort::kSize, serialPort_);
     for (unsigned port = 0; port < 2; ++port) {
         serialPort_.attach(port, pads_[port]);
+        serialPort_.attach(port, memoryCards_[port]);
         pads_[port].setMotorHandler([this, port](bool small, p_byte large) { controllers_.rumble(port, small, large); });
     }
     // A register access shows that the CPU thread is not stopped at VBlank.
@@ -51,6 +52,7 @@ PlaystationEnvironment::~PlaystationEnvironment() {
     if (cpuThread_)
         SDL_WaitThread(cpuThread_, nullptr);
     powerOff();
+    saveMemoryCards();
 }
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
@@ -81,6 +83,7 @@ void PlaystationEnvironment::boot() {
         while (!cpuDone_.load(std::memory_order_acquire)) {
             SDL_Event event;
             controllers_.update();
+            saveSettledMemoryCards();
             if (SDL_WaitEventTimeout(&event, 2)) {
                 switch (event.type) {
                     case SDL_EVENT_QUIT:     quit(); break;
@@ -113,6 +116,7 @@ void PlaystationEnvironment::boot() {
                 // loop will not. Its thread cannot be stopped from outside, and
                 // returning from main() with it running would destroy the
                 // hardware under it, so end the process here.
+                saveMemoryCards();
                 Logger::flush();
                 std::_Exit(0);
             }
@@ -135,6 +139,7 @@ void PlaystationEnvironment::boot() {
     }
 
     powerOff();
+    saveMemoryCards();
     soundOutput_.close();
     controllers_.close();
     display_.close();
@@ -179,6 +184,8 @@ void PlaystationEnvironment::resetHardware() {
     serialPort_.reset();
     controllers_.clearRemoteState();
     plugPads();
+    for (MemoryCard &card : memoryCards_)
+        card.reset();
     interrupts_.setMask(interruptBit(Interrupt::VBlank));
     attention_.store(false, std::memory_order_release);
     handlingInterrupts_ = false;
@@ -327,6 +334,108 @@ void PlaystationEnvironment::plugPads() {
         pads_[port].reset();
         if (player.analogAtStart)
             pads_[port].pressAnalog();
+    }
+}
+
+// ── Memory cards ─────────────────────────────────────────────────────────────
+
+bool PlaystationEnvironment::insertMemoryCard(unsigned slot, const std::string &path) {
+    if (!removeMemoryCard(slot))
+        return false;
+    slot &= 1;
+    const std::lock_guard guard(cardFilesMutex_);
+    std::error_code       error;
+    const auto            canonical = [&error](const std::string &name) { return std::filesystem::weakly_canonical(name, error); };
+    if (const std::string &other = cardFiles_[slot ^ 1].path; !other.empty() && canonical(other) == canonical(path)) {
+        Logger::log("[card] %s is in the other slot", path.c_str());
+        return false;
+    }
+    auto image = MemoryCard::load(path);
+    if (!image) {
+        if (std::filesystem::exists(path, error) || error) {
+            Logger::log("[card] %s is not a memory card image of 128 KiB, or cannot be read", path.c_str());
+            return false;
+        }
+        image = MemoryCard::formatted();
+    }
+    const auto lock = scheduler_.lock();
+    memoryCards_[slot].insert(std::move(*image));
+    const std::uint64_t changes = memoryCards_[slot].changes();
+    cardFiles_[slot]            = CardFile{.path = path, .saved = changes, .seen = changes};
+    return true;
+}
+
+bool PlaystationEnvironment::removeMemoryCard(unsigned slot) {
+    slot &= 1;
+    const std::lock_guard guard(cardFilesMutex_);
+    MemoryCard           &card = memoryCards_[slot];
+    MemoryCard::Image     image;
+    {
+        const auto lock = scheduler_.lock();
+        if (!cardFiles_[slot].path.empty() && card.changes() != cardFiles_[slot].saved)
+            image = card.image();
+        card.remove(); // so that no more is saved on it
+    }
+    if (!image.empty() && !MemoryCard::save(cardFiles_[slot].path, image)) {
+        Logger::log("[card] cannot write %s; the card stays in", cardFiles_[slot].path.c_str());
+        const auto lock = scheduler_.lock();
+        card.insert(std::move(image));
+        return false;
+    }
+    cardFiles_[slot] = {};
+    return true;
+}
+
+/// Writes one if it has changed. Needs cardFilesMutex_, and not the scheduler's lock:
+/// the console goes on while the file is written.
+bool PlaystationEnvironment::saveMemoryCard(unsigned slot) {
+    CardFile &file = cardFiles_[slot];
+    if (file.path.empty() || memoryCards_[slot].changes() == file.saved)
+        return true;
+    MemoryCard::Image image;
+    std::uint64_t     changes = 0;
+    {
+        const auto lock = scheduler_.lock();
+        image           = memoryCards_[slot].image();
+        changes         = memoryCards_[slot].changes();
+    }
+    if (MemoryCard::save(file.path, image)) {
+        file.saved  = changes;
+        file.failed = false;
+        return true;
+    }
+    if (!file.failed)
+        Logger::log("[card] cannot write %s; trying again", file.path.c_str());
+    file.failed = true;
+    file.since  = std::chrono::steady_clock::now();
+    return false;
+}
+
+bool PlaystationEnvironment::saveMemoryCards() {
+    const std::lock_guard guard(cardFilesMutex_);
+    const bool            first = saveMemoryCard(0), second = saveMemoryCard(1);
+    return first && second;
+}
+
+/// Saves the cards that nothing has been written to for a moment, so that a file has
+/// all of what a program saves or nothing of it.
+void PlaystationEnvironment::saveSettledMemoryCards() {
+    using namespace std::chrono_literals;
+    const std::unique_lock guard(cardFilesMutex_, std::try_to_lock);
+    if (!guard)
+        return;
+    for (unsigned slot = 0; slot < 2; ++slot) {
+        CardFile           &file    = cardFiles_[slot];
+        const std::uint64_t changes = memoryCards_[slot].changes();
+        if (file.path.empty() || changes == file.saved)
+            continue;
+        const auto now = std::chrono::steady_clock::now();
+        if (changes != file.seen) {
+            file.seen  = changes;
+            file.since = now;
+        } else if (now - file.since >= (file.failed ? 5000ms : 500ms)) {
+            saveMemoryCard(slot);
+        }
     }
 }
 

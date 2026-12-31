@@ -234,6 +234,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     playstation_environment_test(bios)
     playstation_environment_test(recompiled)
     playstation_environment_test(controllers)
+    playstation_environment_test(memory_card)
     playstation_environment_test(spu)
     playstation_environment_test(cdrom)
     playstation_environment_test(mdec)
@@ -258,8 +259,13 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         file(GLOB PLAYSTATION_ENVIRONMENT_PROGRAMS "${PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS}/*.exe")
         foreach(program IN LISTS PLAYSTATION_ENVIRONMENT_PROGRAMS)
             cmake_path(GET program STEM name)
+            # cards shows its results only once it is done with the card.
+            set(frame 200)
+            if(name STREQUAL "cards")
+                set(frame 800)
+            endif()
             add_test(NAME playstation_environment_program_${name}
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/beetle/compare.py
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/beetle/compare.py --frame ${frame}
                     --beetle ${PLAYSTATION_ENVIRONMENT_BEETLE_RUN}
                     --ours $<TARGET_FILE:playstation_environment_run_program> ${program})
             set_tests_properties(playstation_environment_program_${name} PROPERTIES TIMEOUT 120)

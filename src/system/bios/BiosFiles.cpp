@@ -227,10 +227,22 @@ p_word Bios::discFunction(unsigned number, p_word a0, p_word a1, p_word a2) {
 // ── Files ────────────────────────────────────────────────────────────────────
 
 Bios::OpenFile *Bios::file(p_word handle) {
-    return handle < files_.size() && files_[handle].used ? &files_[handle] : nullptr;
+    return handle < files_.size() && files_[handle].device != OpenFile::Device::None ? &files_[handle] : nullptr;
 }
 
-p_word Bios::openFile(p_word name) {
+p_word Bios::addFile(const OpenFile &open) {
+    // 0 and 1 are the console's.
+    for (p_word handle = 2; handle < files_.size(); ++handle)
+        if (files_[handle].device == OpenFile::Device::None) {
+            files_[handle] = open;
+            return handle;
+        }
+    return failFile(NoHandles);
+}
+
+p_word Bios::openFile(p_word name, p_word mode) {
+    if (const auto card = cardPath(text(name)))
+        return openCardFile(*card, mode);
     const auto path = discPath(text(name));
     if (!path) {
         const std::string wanted = text(name);
@@ -245,19 +257,19 @@ p_word Bios::openFile(p_word name) {
             Logger::log("[bios] open: %s is not on the disc", path->c_str());
         return failFile(disc ? NotFound : IOError);
     }
-    // 0 and 1 are the console's.
-    for (p_word handle = 2; handle < files_.size(); ++handle)
-        if (!files_[handle].used) {
-            files_[handle] = {true, found->sector, found->size, 0, 0};
-            return handle;
-        }
-    return failFile(NoHandles);
+    OpenFile open;
+    open.device = OpenFile::Device::Disc;
+    open.sector = found->sector;
+    open.size   = found->size;
+    return addFile(open);
 }
 
 p_word Bios::readFile(p_word handle, p_word to, p_word length) {
     OpenFile *const open = file(handle);
     if (!open)
         return failFile(BadHandle);
+    if (open->device == OpenFile::Device::Card)
+        return transferCardFile(handle, to, length, false);
     const auto fail = [&](p_word error) {
         open->error = error;
         return failFile(error);
@@ -287,12 +299,17 @@ p_word Bios::closeFile(p_word handle) {
     OpenFile *const open = file(handle);
     if (!open)
         return failFile(BadHandle);
-    open->used = false;
+    if (const CardSlot &slot = cards_[open->port >> 4 & 1];
+        open->device == OpenFile::Device::Card && slot.job == CardSlot::Job::File && slot.handle == handle)
+        return failFile(open->error = IOError); // still being read or written
+    open->device = OpenFile::Device::None;
     return handle;
 }
 
 /// Fills in the entry for the next file that matches; 0 when there are no more.
 p_word Bios::nextFile(p_word entry) {
+    if (searchCard_)
+        return nextCardFile(entry);
     while (searchAt_ < search_.size()) {
         const DiscImage::File &found = search_[searchAt_++];
         if (!DiscImage::matches(searchName_, found.name))
@@ -309,6 +326,9 @@ p_word Bios::nextFile(p_word entry) {
 }
 
 p_word Bios::firstFile(p_word name, p_word entry) {
+    if (const auto card = cardPath(text(name)))
+        return firstCardFile(*card, entry);
+    searchCard_.reset();
     const auto disc = environment_.disc();
     const auto path = discPath(text(name));
     if (!disc || !path)
@@ -326,7 +346,7 @@ p_word Bios::firstFile(p_word name, p_word entry) {
 /// A PS-X EXE from the disc: its header without the first 10h bytes to @p header,
 /// and with @p body the program itself to where it belongs.
 bool Bios::loadProgram(p_word name, p_word header, bool body) {
-    const p_word handle = openFile(name);
+    const p_word handle = discPath(text(name)) ? openFile(name, 1) : kFailed;
     if (handle == kFailed)
         return false;
     const OpenFile open = files_[handle];

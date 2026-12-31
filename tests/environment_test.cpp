@@ -366,6 +366,9 @@ void discGame() {
     CHECK(!game.loadDisc((folder / "none.cue").string()));
     CHECK(game.loadDisc(TestDisc::make(folder)));
     std::filesystem::remove_all(folder);
+    // So the drive waits for each sector to be taken. A console does not, and on a busy
+    // host one could be missed.
+    game.cdrom().setFastLoading(2);
     game.boot();
     if (!game.failure.empty())
         std::cerr << game.failure << '\n';

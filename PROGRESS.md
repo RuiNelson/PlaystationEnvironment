@@ -7,9 +7,10 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Stages 1 to 7 are done.** The library opens a window and draws, plays sound, has
+**Stages 1 to 8 are done.** The library opens a window and draws, plays sound, has
 the GTE, takes input from keyboards and gamepads as digital pads or DualShocks,
-reads discs, decodes pictures, and runs real PS1 programs through a test interpreter:
+reads discs, decodes pictures, saves on memory cards, and runs real PS1 programs through
+a test interpreter:
 eight PSn00bSDK examples, one of them started from a disc, give the same picture as
 Beetle PSX in every pixel, and the two with sound the same sound in every sample. All tests pass
 in the shared and static variants and under the address and thread sanitizers. Only
@@ -24,27 +25,34 @@ played either.
 - [x] 5. SPU
 - [x] 6. CD-ROM
 - [x] 7. MDEC
-- [ ] 8. Memory cards
+- [x] 8. Memory cards
 - [ ] 9. Remote access and Python client
 - [ ] 10. Docs
 
 ### Where to resume
 
-Stage 8, the memory cards. What the earlier stages left for it:
+Stage 9, remote access and the Python client. What the earlier stages left for it:
 
-- `SerialPort::attach()` takes several devices for a port: a card goes next to the pad
-  there, and answers to another first byte (81h). `Pad` shows how a device is written.
-- `pad` in `record.py` sends any bytes to a port, so it can record a card's answers too.
-  Whether `beetle_run` gives Beetle a card, and with what on it, is still to be checked.
-- The kernel's card functions are not there yet. Its file functions in
-  `src/system/bios/BiosFiles.cpp` know only the disc; `bu00:` and `bu10:` belong there.
+- `Controllers::setRemoteState()` holds buttons and sticks for a port, and
+  `Scheduler::HoldLockstep` stops the clock to go on frame by frame. Nothing uses the
+  latter yet.
+- `PlaystationEnvironment::restart()` and `quit()` work from any thread, and RAM can be
+  read from any without a lock. Everything else needs the scheduler's lock.
+- `Capture` makes pictures of the display and of VRAM, `GPU::compose()` the one on
+  screen. The GTE belongs to the CPU thread: reading it from another one needs a way to
+  ask that thread.
+- MDE's `src/system/remote/RemoteAccess.cpp`, `python/` and
+  `docs/remote-access-protocol.md` are the ones to start from.
 
 Known limits of what is there:
 
 - The GPU never reports being busy drawing, and the texture cache is not
   modelled.
-- Kernel functions for memory cards come with stage 8. Until then they are logged
-  by name and return 0.
+- The kernel does a sector of a memory card every second VBlank, as psx-spx describes
+  the real one. It reads the card directly, not through the serial port. There is no
+  multitap, so ports 01h-03h and 11h-13h have no card, and its functions `dev_card_*`
+  and `testdevice` are not there.
+- Card images are raw, 128 KiB. Formats with a header are refused.
 - The MDEC takes 512 cycles for every block, a console's average. PSn00bSDK's
   `mdec/strvideo` needs a video file that the SDK does not have, so it was not tried.
 - The disc drive accepts any disc, never makes a read error, and knows only one
@@ -119,6 +127,12 @@ counter values, which are close but not the same.
 `cdrom/cdxa` gives Beetle's picture and sound, from a disc that
 `build_examples.sh` makes for it, and `cdrom/cdbrowse` lists the tests' disc.
 
+**OpenBIOS**, the BIOS that Beetle has built in, does have the kernel's memory card
+functions, made after those of a real one. `tools/beetle/programs/cards` uses them, and
+gives the same answers and the same contents of the card on this library. It does not
+have `_get_errno`, `_get_error`, `undelete`, `_card_clear` and the find mode; those follow
+psx-spx, and so does refusing a length that is not whole sectors.
+
 **Hardware details that Beetle settled** are in the comments of
 `tests/vectors/*.regs`. The less obvious ones:
 
@@ -158,6 +172,8 @@ Where Beetle and psx-spx disagree, the library follows psx-spx:
   the status shows transfer requests and the busy flag;
 - MDEC: the status has the number of the current block, and a 0 in a quantisation
   table makes a 0;
+- memory card: it knows the command that asks for its size (53h), and takes 31,000
+  cycles to find a sector for reading;
 - disc drive: with the filter on, real-time sound that is not played is left out;
   command 1Fh does not exist; Forward and Backward fail unless it is playing; and
   XA-ADPCM rounds once for each sample, not for each of the filter's two terms.

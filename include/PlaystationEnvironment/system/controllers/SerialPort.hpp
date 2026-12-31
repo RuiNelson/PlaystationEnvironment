@@ -18,6 +18,8 @@ class SerialDevice {
     struct Reply {
         p_byte data        = 0xFF;  ///< all ones when it does not answer
         bool   acknowledge = false; ///< it pulls /ACK, to have the next byte
+        /// From the end of the byte until it does.
+        Scheduler::Cycles delay = 170;
     };
 
     /// The console starts or ends talking to its port.

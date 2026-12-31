@@ -105,6 +105,7 @@ void Bios::reset() {
     discWork_.reset();
     discError_.fill(0);
     reportedNames_.clear();
+    resetCards();
 
     for (unsigned i = 0; i < 0xC0; ++i)
         memory_.writeWord(kTableA + 4 * i, kEntries + 4 * i);
@@ -226,7 +227,7 @@ Bios::Flow Bios::callA(unsigned number) {
     const p_word a0 = argument(0), a1 = argument(1), a2 = argument(2);
     switch (number) {
         // The first ones are in table B too.
-        case 0x00: give(openFile(a0)); break;
+        case 0x00: give(openFile(a0, a1)); break;
         case 0x01: give(seekFile(a0, a1, a2)); break;
         case 0x02:
             if (a0 < 2)
@@ -246,7 +247,10 @@ Bios::Flow Bios::callA(unsigned number) {
             break;
         case 0x03:
             if (a0 != 1) { // nothing can be written to a disc
-                give(file(a0) ? 0 : failFile(0x09));
+                const OpenFile *const open = file(a0);
+                give(!open                                       ? failFile(0x09)
+                     : open->device == OpenFile::Device::Card ? transferCardFile(a0, a1, a2, true)
+                                                              : 0);
                 break;
             }
             for (p_word i = 0; i < a2; ++i)
@@ -258,7 +262,10 @@ Bios::Flow Bios::callA(unsigned number) {
         case 0x07: give(a0 < 2 ? 1 : 0); break;
         case 0x09:
             if (a1 != 1) {
-                give(file(a1) ? 0 : failFile(0x09));
+                const OpenFile *const open = file(a1);
+                give(!open                                       ? failFile(0x09)
+                     : open->device == OpenFile::Device::Card ? failFile(0x16) // not a whole sector
+                                                              : 0);
                 break;
             }
             write(static_cast<char>(a0));
@@ -462,11 +469,14 @@ Bios::Flow Bios::callA(unsigned number) {
         case 0x4D: give(memory_.readWord(kGP1)); break;
         case 0x4E: give(gpuSync()); break;
 
-        // Taking the disc drive and the cards in and out of use: there is nothing to do.
-        case 0x54:
         case 0x55:
-        case 0x56:
         case 0x70:
+            initCards();
+            give(0);
+            break;
+        // Taking the disc drive in and out of use: there is nothing to do.
+        case 0x54:
+        case 0x56:
         case 0x71:
         case 0x72: give(0); break;
 
@@ -488,6 +498,20 @@ Bios::Flow Bios::callA(unsigned number) {
         case 0x9E:
         case 0xA2:
         case 0xA3: give(0); break;
+
+        // What the kernel does by itself after each sector.
+        case 0xA7:
+        case 0xA8:
+        case 0xA9:
+        case 0xAA:
+        case 0xAE: give(0); break;
+        case 0xAB: give(lookAtCard(a0) ? 1 : 0); break;
+        case 0xAC: give(loadCard(a0) ? 1 : 0); break;
+        case 0xAD:
+            give(cardFormat_ ? 1 : 0);
+            cardFormat_ = a0 != 0;
+            break;
+        case 0xAF: give(testCard(a0)); break;
 
         case 0x9C: break; // SetConf: the blocks stay as they are
         case 0x9D:
@@ -613,8 +637,34 @@ Bios::Flow Bios::callB(unsigned number) {
                 give(0);
             }
             break;
+        case 0x41: give(formatDevice(a0)); break;
         case 0x42: give(firstFile(a0, a1)); break;
         case 0x43: give(nextFile(a0)); break;
+        case 0x44: give(changeCardFile(CardChange::Rename, a0, a1)); break;
+        case 0x45: give(changeCardFile(CardChange::Erase, a0)); break;
+        case 0x46: give(changeCardFile(CardChange::Undelete, a0)); break;
+        case 0x4A:
+            cardPads_ = a0 != 0;
+            give(1);
+            break;
+        case 0x4B:
+            startCards();
+            memory_.writeWord(kInterruptStatus, ~1u);
+            memory_.writeWord(kInterruptMask, memory_.readWord(kInterruptMask) | 1);
+            give(1);
+            break;
+        case 0x4C:
+            cardsStarted_ = false;
+            padsStarted_  = padsStarted_ && !cardPads_;
+            give(1);
+            break;
+        case 0x4D:
+        case 0x4E:
+        case 0x4F:
+        case 0x50:
+        case 0x58:
+        case 0x5C:
+        case 0x5D: give(cardFunction(number, a0, a1, argument(2))); break;
         case 0x54: give(fileError_); break;
         case 0x55: give(file(a0) ? file(a0)->error : 0xFFFFFFFF); break;
         case 0x56: give(kTableC); break;
@@ -632,6 +682,11 @@ Bios::Flow Bios::callC(unsigned number) {
     const p_word a0 = argument(0), a1 = argument(1);
     const p_word chain = memory_.readWord(kTableOfTables) + (a0 & 3) * 8;
     switch (number) {
+        case 0x1A:
+            give(findDeleted_ ? 1 : 0);
+            findDeleted_ = a0 != 0;
+            break;
+        case 0x1D: give(findDeleted_ ? 1 : 0); break;
         // The kernel's own handlers are always there (runHandlers()).
         case 0x00:
         case 0x01:
@@ -881,14 +936,17 @@ void Bios::runHandlers() {
             if ((pending() & interruptBit(Interrupt::CDROM)) != 0)
                 stepDiscWork();
         } else if (priority == 1) {
-            if ((pending() & interruptBit(Interrupt::VBlank)) != 0)
+            if ((pending() & interruptBit(Interrupt::VBlank)) != 0) {
+                stepCards();
                 timerInterrupt(3);
+            }
             for (const unsigned timer : {2u, 1u, 0u})
                 if ((pending() & 0x10u << timer) != 0)
                     timerInterrupt(timer);
         } else if (priority == 2) {
-            if (padsStarted_ && (pending() & interruptBit(Interrupt::VBlank)) != 0) {
-                readPads();
+            if ((padsStarted_ || cardsStarted_) && (pending() & interruptBit(Interrupt::VBlank)) != 0) {
+                if (padsStarted_)
+                    readPads();
                 if (clearPad_)
                     memory_.writeWord(kInterruptStatus, ~1u);
             }

@@ -1,14 +1,15 @@
 // Runs a PS1 program on the library through the test interpreter.
 //
 //   run_program PROGRAM.exe|DISC.cue [--disc DISC.cue] [--frames N] [--picture FILE.png] [--find FILE.rgb] [--delay CYCLES]
-//       [--analog] [--pad BUTTON+BUTTON[:LX,LY,RX,RY]] [--sound FILE.wav]
+//       [--card FILE] [--analog] [--pad BUTTON+BUTTON[:LX,LY,RX,RY]] [--sound FILE.wav]
 //
 // Prints what the program wrote to its console. --find looks for a picture of
 // Beetle PSX's among the frames (tools/beetle/compare.py makes and passes it):
 // exit status 0 if one is the same, 3 if none is. --delay lets the console run
 // that long before the program starts. Both ports have a digital pad, or port 0 a
 // DualShock with --analog; --pad holds buttons on it, and sticks (-1 to 1). --sound
-// keeps what was heard.
+// keeps what was heard. There is a new memory card in slot 0, or the one in the
+// file that --card names, which then keeps what is saved.
 
 #include "support/Interpreter.hpp"
 #include "support/RegisterScript.hpp"
@@ -80,7 +81,7 @@ struct Wanted {
 } // namespace
 
 int main(int argc, char **argv) {
-    std::string   program, output, find, sound, disc, held = "none";
+    std::string   program, output, find, sound, disc, card, held = "none";
     bool          analog = false;
     std::uint64_t frames = 120, delay = 0;
     for (int i = 1; i < argc; ++i) {
@@ -96,6 +97,8 @@ int main(int argc, char **argv) {
             sound = value, ++i;
         else if (option == "--disc")
             disc = value, ++i;
+        else if (option == "--card")
+            card = value, ++i;
         else if (option == "--delay")
             delay = std::strtoull(value, nullptr, 10), ++i;
         else if (option == "--picture")
@@ -115,6 +118,13 @@ int main(int argc, char **argv) {
     if (fromDisc)
         disc = program;
     if (!disc.empty() && !console.loadDisc(disc)) {
+        Logger::flush();
+        return 2;
+    }
+    if (card.empty()) {
+        const auto guard = console.scheduler().lock();
+        console.memoryCard(0).insert(MemoryCard::formatted());
+    } else if (!console.insertMemoryCard(0, card)) {
         Logger::flush();
         return 2;
     }
