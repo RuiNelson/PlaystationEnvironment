@@ -156,6 +156,12 @@ The comments in
 [`PlaystationEnvironment.hpp`](include/PlaystationEnvironment/system/PlaystationEnvironment.hpp)
 say the rest.
 
+[`examples/pelican`](examples/pelican) is a large one, which uses all of the hardware: film,
+music from the disc, memory card, and a town in 3D at 640x480 and 60 fields a second. The same
+source also makes a program for the console.
+
+![A pelican on a bicycle in a town](docs/pelican.png)
+
 ## Recompiled programs
 
 Derive from

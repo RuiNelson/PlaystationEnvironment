@@ -27,7 +27,8 @@ what was found out about the hardware. Read both first, and keep them true.
 | `tests/vectors/` | register scripts with Beetle's answers |
 | `tests/programs/` | the interpreter's command line, the test disc, the game the Python tests play |
 | `tests/manual/` | the window demo |
-| `examples/` | the README's example, also a CMake project of its own |
+| `examples/triangle/` | the README's example, also a CMake project of its own |
+| `examples/pelican/` | the large example, native and as a PS1 program; its README explains it |
 | `tools/beetle/` | the reference emulator: a separate project, never part of the library's build |
 | `python/`, `docs/` | the remote client and the protocol |
 
@@ -82,6 +83,9 @@ alone before believing it, and make a test independent of load where that is pos
 
 The protocol, `python/`, `docs/remote-access-protocol.md` and their tests change together.
 So do `examples/triangle/main.cpp` and its copy in the README.
+
+`examples/pelican/src` is compiled for the console too: no standard library there, no
+floating point, and `flush()`/`refresh()` around DMA. Its time per field is measured on Beetle.
 
 ## Style
 

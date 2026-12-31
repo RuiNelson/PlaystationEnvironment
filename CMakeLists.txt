@@ -253,6 +253,13 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_executable(playstation_environment_triangle examples/triangle/main.cpp)
     target_link_libraries(playstation_environment_triangle PRIVATE PlaystationEnvironment)
 
+    # The large example. It also builds by itself; the test loads its disc, plays its film and rides.
+    add_subdirectory(examples/pelican)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/pelican_test_files")
+    add_test(NAME pelican COMMAND pelican --card none.mcr --port 0 --check
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/pelican_test_files")
+    set_tests_properties(pelican PROPERTIES TIMEOUT 120 ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+
     # The Python client, alone and playing a small game.
     add_executable(playstation_environment_remote_host tests/programs/remote_host.cpp)
     target_link_libraries(playstation_environment_remote_host PRIVATE PlaystationEnvironment)

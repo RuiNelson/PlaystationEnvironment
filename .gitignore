@@ -28,6 +28,7 @@
 
 # Executables
 *.exe
+*.elf
 *.out
 *.app
 
@@ -43,6 +44,13 @@ beetle-out/
 screenshot_*.png
 vram_*.png
 window_demo_*.png
+
+# Memory cards and disc images. Not *.bin: the pelican's assets have that ending.
+*.mcr
+*.cue
+*.iso
+*.chd
+pelican-disc/
 
 # Local settings
 controls.yaml

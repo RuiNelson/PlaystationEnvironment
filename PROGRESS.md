@@ -29,6 +29,11 @@ compiles, with clang and libstdc++, but it has not been linked or run; Windows i
 - [x] 9. Remote access and Python client
 - [x] 10. Docs
 
+**The pelican example** (`examples/pelican`) uses all of the hardware in one game: 640x480
+interlaced at 60 fields a second. Its source also builds as a PS1 program, which keeps that
+rate on Beetle PSX, so it is the first program written for both. Its README tells how.
+A CTest test loads its disc, plays its film and looks at the ride.
+
 ### Where to resume
 
 The plan is finished; what comes next is the owner's to say. What has never been tried,
@@ -145,6 +150,10 @@ something else, so only the first 4.2 of its 4.27 seconds of sound are compared.
 - a root counter that resets at its target has a period of exactly the target;
 - a counter sets its "reached" flag, and interrupts, also when a register write
   makes it equal to its target. Writing the value arms a one-shot again.
+
+- **not settled:** counter 1 in its mode 1, "reset at VBlank". Here it goes back to 0 when
+  VBlank begins, in Beetle when it ends. psx-spx does not say which. The pelican sets it to 0
+  by itself for that reason.
 
 - a triangle's colours and texture coordinates are worked out from its leftmost
   corner. If the first and third share that column it is the first; if two
