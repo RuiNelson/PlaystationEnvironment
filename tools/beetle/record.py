@@ -17,6 +17,12 @@ A script is a text file, one operation per line; addresses and values are hex:
     gte 0180001 1 200 = 1A2B3C4D     run a GTE command on 200h made-up register
                                      states from seed 1 on; a hash of all the
                                      registers after each is recorded
+    pad 0 0142000000 = FF415AFFFF    send bytes to controller port 0 or 1 as the
+                                     kernel does. The replies are recorded; fewer
+                                     when the pad stopped asking for more
+    plugged analog cross+up 1,0,0,-1 what is in port 0, for the whole script: a
+                                     digital or an analog pad, the buttons held
+                                     (or none) and the sticks. Digital otherwise
 
 Scripts are updated in place. The C++ tests replay the same files on this
 library's hardware and compare the reads (tests/support/RegisterScript.hpp).
@@ -44,7 +50,7 @@ RESULT_BASE = 0x100000  # RAM offset
 MAX_SCRIPT = 0x80100000 - SCRIPT_BASE - 16
 MAX_RESULTS = (0x1F0000 - RESULT_BASE) // 4
 DONE = 0x454E4F44
-CODES = {"end": 0, "w8": 1, "w16": 2, "w32": 3, "r8": 4, "r16": 5, "r32": 6, "wait": 7, "until": 8, "gp0": 9, "image": 10, "gte": 11}
+CODES = {"end": 0, "w8": 1, "w16": 2, "w32": 3, "r8": 4, "r16": 5, "r32": 6, "wait": 7, "until": 8, "gp0": 9, "image": 10, "gte": 11, "pad": 12}
 READ = re.compile(
     r"^(?P<op>r8|r16|r32)\s+(?P<address>[0-9A-Fa-f]+)"
     r"(?:\s+mask\s+(?P<mask>[0-9A-Fa-f]+))?"
@@ -59,6 +65,7 @@ GTE = re.compile(
     r"^gte\s+(?P<command>[0-9A-Fa-f]+)\s+(?P<seed>[0-9A-Fa-f]+)\s+(?P<count>[0-9A-Fa-f]+)"
     r"(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$"
 )
+PAD = re.compile(r"^pad\s+(?P<port>[01])\s+(?P<bytes>(?:[0-9A-Fa-f]{2})+)(?:\s*=\s*(?P<value>[0-9A-Fa-f]*))?$")
 
 
 def build_player(work: Path) -> bytes:
@@ -77,9 +84,9 @@ def build_player(work: Path) -> bytes:
     return binary.read_bytes()
 
 
-def parse(path: Path) -> tuple[list[str], bytes, list[tuple[int, re.Match[str]]]]:
+def parse(path: Path) -> tuple[list[str], bytes, list[tuple[int, re.Match[str]]], list[str]]:
     lines = path.read_text().splitlines()
-    program, reads = b"", []
+    program, reads, options = b"", [], []
     for index, line in enumerate(lines):
         text = line.split("#", 1)[0].strip()
         if not text:
@@ -93,6 +100,15 @@ def parse(path: Path) -> tuple[list[str], bytes, list[tuple[int, re.Match[str]]]
                 x, y, width, height = (int(match[name], 16) for name in "xywh")
                 operation = (CODES["image"], y << 16 | x, height << 16 | width, 0)
                 reads.append((index, match))
+            elif match := PAD.match(text):
+                sent = bytes.fromhex(match["bytes"])
+                operation = (CODES["pad"], int(match["port"]), len(sent), 0, *sent, *[0] * (-len(sent) % 4))
+                reads.append((index, match))
+            elif fields[0] == "plugged" and 2 <= len(fields) <= 4 and fields[1] in ("digital", "analog"):
+                options = ["--analog", "--option", "beetle_psx_analog_toggle=enabled"] if fields[1] == "analog" else []
+                if len(fields) > 2:
+                    options += ["--pad", ":".join(["0", *fields[2:]])]
+                continue
             elif match := GTE.match(text):
                 operation = (CODES["gte"], *(int(match[name], 16) for name in ("command", "seed", "count")))
                 reads.append((index, match))
@@ -112,10 +128,12 @@ def parse(path: Path) -> tuple[list[str], bytes, list[tuple[int, re.Match[str]]]
         program += struct.pack(f"<{len(operation)}I", *operation)
     if len(program) > MAX_SCRIPT or sum(result_words(match) for _, match in reads) > MAX_RESULTS:
         sys.exit(f"{path}: too long; split it")
-    return lines, program, reads
+    return lines, program, reads, options
 
 
 def result_words(match: re.Match[str]) -> int:
+    if match.re is PAD:
+        return 1 + len(match["bytes"]) // 2
     return (int(match["w"], 16) * int(match["h"], 16) + 1) // 2 if match.re is IMAGE else 1
 
 
@@ -140,13 +158,13 @@ def executable(player: bytes, script: bytes) -> bytes:
 
 def record(path: Path, runner: Path, player: bytes, work: Path, check: bool,
            dump: Path | None) -> bool:
-    lines, script, reads = parse(path)
+    lines, script, reads, options = parse(path)
     program = work / (path.stem + ".exe")
     program.write_bytes(executable(player, script))
     output = work / path.stem
     run = subprocess.run(
         [str(runner), "--frames", "1800", "--until", f"{RESULT_BASE:#x}={DONE:#x}", "--output", str(output),
-         str(program)],
+         *options, str(program)],
         capture_output=True, text=True,
     )
     if run.returncode != 0:
@@ -160,6 +178,17 @@ def record(path: Path, runner: Path, player: bytes, work: Path, check: bool,
     at = RESULT_BASE + 8
     for index, match in reads:
         within = 0
+        if match.re is PAD:
+            count = struct.unpack_from("<I", ram, at)[0]
+            reply = "".join(f"{word:02X}" for word in struct.unpack_from(f"<{count}I", ram, at + 4))
+            at += 4 * result_words(match)
+            if match["value"] != reply:
+                if check and match["value"] is not None:
+                    print(f"{path}:{index + 1}: recorded {match['value']}, now {reply}")
+                changed = True
+                code, hash_, comment = lines[index].partition("#")
+                lines[index] = f"{code.split('=')[0].rstrip()} = {reply}" + (f"  {hash_}{comment}" if hash_ else "")
+            continue
         if match.re is IMAGE:
             width, height = int(match["w"], 16), int(match["h"], 16)
             pixels = ram[at : at + 2 * width * height]

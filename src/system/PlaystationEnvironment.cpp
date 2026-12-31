@@ -17,12 +17,19 @@
 PlaystationEnvironment::PlaystationEnvironment(Display::Synchronization synchronization, Display::Scaling scaling)
     : memory_(scheduler_), videoTiming_(scheduler_), timers_(scheduler_, videoTiming_, interrupts_),
       dma_(scheduler_, memory_, interrupts_), gpu_(videoTiming_, interrupts_),
-      display_(scheduler_, synchronization, scaling) {
+      display_(scheduler_, synchronization, scaling),
+      pads_{Pad([this] { return controllers_.state(0); }), Pad([this] { return controllers_.state(1); })},
+      serialPort_(scheduler_, interrupts_) {
     memory_.mapDevice(InterruptController::kBase, InterruptController::kSize, interrupts_);
     memory_.mapDevice(Timers::kBase, Timers::kSize, timers_);
     memory_.mapDevice(DMA::kBase, DMA::kSize, dma_);
     memory_.mapDevice(GPU::kBase, GPU::kSize, gpu_);
     dma_.setDevice(DMA::Channel::GPU, &gpu_);
+    memory_.mapDevice(SerialPort::kBase, SerialPort::kSize, serialPort_);
+    for (unsigned port = 0; port < 2; ++port) {
+        serialPort_.attach(port, pads_[port]);
+        pads_[port].setMotorHandler([this, port](bool small, p_byte large) { controllers_.rumble(port, small, large); });
+    }
     // A register access shows that the CPU thread is not stopped at VBlank.
     memory_.setAccessHook([this] { scheduler_.release(Scheduler::HoldInterrupt); });
     interrupts_.setPendingHandler([this] { wakeCPU(); });
@@ -45,6 +52,7 @@ void PlaystationEnvironment::boot() {
     else if (display_.open(windowTitle_) && startFullscreen_)
         display_.setFullscreen(true);
     bool cursorWasVisible = true;
+    controllers_.open();
     bootRunning_.store(true, std::memory_order_release);
     powerOn(false);
 
@@ -60,10 +68,19 @@ void PlaystationEnvironment::boot() {
         std::uint64_t           quitAt      = 0;
         while (!cpuDone_.load(std::memory_order_acquire)) {
             SDL_Event event;
+            controllers_.update();
             if (SDL_WaitEventTimeout(&event, 2)) {
                 switch (event.type) {
                     case SDL_EVENT_QUIT:     quit(); break;
                     case SDL_EVENT_KEY_DOWN: handleKey(event.key); break;
+                    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                        if (debugUtilities_ && (SDL_GetModState() & SDL_KMOD_ALT) != 0)
+                            handleOptionHotkey(OptionHotkeyCode{
+                                .source        = OptionHotkeyCode::Source::Gamepad,
+                                .gamepadButton = static_cast<SDL_GamepadButton>(event.gbutton.button),
+                                .gamepadId     = event.gbutton.which,
+                            });
+                        break;
                     case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
                         cursorWasVisible = SDL_CursorVisible();
                         SDL_HideCursor();
@@ -106,6 +123,7 @@ void PlaystationEnvironment::boot() {
     }
 
     powerOff();
+    controllers_.close();
     display_.close();
     if (cursorWasVisible)
         SDL_ShowCursor();
@@ -141,6 +159,9 @@ void PlaystationEnvironment::resetHardware() {
     dma_.reset();
     gpu_.reset(videoStandard_);
     gte_.reset();
+    serialPort_.reset();
+    controllers_.clearRemoteState();
+    plugPads();
     interrupts_.setMask(interruptBit(Interrupt::VBlank));
     attention_.store(false, std::memory_order_release);
     handlingInterrupts_ = false;
@@ -266,9 +287,30 @@ void PlaystationEnvironment::onVBlank() {
     // Also when the last one is still pending: the clock is held again.
     wakeCPU();
     updateSpeed();
+    controllers_.advanceFrame(gameUptimeFrames());
+    if (controllers_.configurationGeneration() != padsConfigured_)
+        plugPads();
+    for (unsigned port = 0; port < 2; ++port) {
+        if (controllers_.takeAnalogPress(port))
+            pads_[port].pressAnalog();
+        controllers_.setStickAsDirections(port, !pads_[port].analog());
+    }
     display_.submit(gpu_);
     if (debugLog_.load(std::memory_order_relaxed) && SDL_GetTicksNS() >= nextLogNS_)
         logStatus();
+}
+
+/// Pads as the configuration has them, just plugged in.
+void PlaystationEnvironment::plugPads() {
+    padsConfigured_                 = controllers_.configurationGeneration();
+    const ControlsConfigStore store = controllers_.configuration();
+    for (unsigned port = 0; port < 2; ++port) {
+        const PlayerConfiguration &player = port == 0 ? store.player1 : store.player2;
+        pads_[port].setKind(player.pad);
+        pads_[port].reset();
+        if (player.analogAtStart)
+            pads_[port].pressAnalog();
+    }
 }
 
 void PlaystationEnvironment::updateSpeed() {

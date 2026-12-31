@@ -14,7 +14,7 @@ export PATH
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
-for example in beginner/hello graphics/gte graphics/balls demos/n00bdemo sound/vagsample; do
+for example in beginner/hello graphics/gte graphics/balls demos/n00bdemo sound/vagsample io/pads; do
     name=$(basename "$example")
     cmake -S "$sdk/share/psn00bsdk/examples/$example" -B "$work/$name" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$sdk/lib/libpsn00b/cmake/sdk.cmake" > "$work/$name.log" 2>&1 &&

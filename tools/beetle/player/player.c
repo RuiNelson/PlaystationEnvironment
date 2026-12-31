@@ -7,7 +7,8 @@
  * function.
  *
  * Operations at SCRIPT_BASE, four words each: code, address, value, mask.
- * OP_GP0 is followed by its `value` data words, padded to a multiple of four.
+ * OP_GP0 is followed by its `value` data words, padded to a multiple of four;
+ * OP_PAD by its `value` bytes, one to a word, likewise.
  * Results at RESULT_BASE: DONE_MAGIC once finished, the number of result words,
  * then one word per read and two pixels a word per image.
  */
@@ -20,7 +21,7 @@ typedef unsigned int   u32;
 #define RESULT_BASE 0x80100000u
 #define DONE_MAGIC  0x454E4F44u /* "DONE" */
 
-enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE };
+enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE, OP_PAD };
 
 #define GP0     (*(volatile u32 *)0xBF801810u)
 #define GP1     (*(volatile u32 *)0xBF801814u)
@@ -100,6 +101,50 @@ static u32 run_gte(u32 command, u32 seed, u32 count) {
     return hash;
 }
 
+/* ── Controller port ──────────────────────────────────────────────────────
+ * Sends `count` bytes to port `port` as the kernel would, and keeps the replies.
+ * Ends early when the device does not ask for more. Results: how many bytes
+ * were exchanged, and one word for each byte sent, unused ones 0. */
+
+#define SIO_DATA (*(volatile u8 *)0xBF801040u)
+#define SIO_STAT (*(volatile u32 *)0xBF801044u)
+#define SIO_MODE (*(volatile u16 *)0xBF801048u)
+#define SIO_CTRL (*(volatile u16 *)0xBF80104Au)
+#define SIO_BAUD (*(volatile u16 *)0xBF80104Eu)
+#define I_STAT   (*(volatile u32 *)0xBF801070u)
+
+static void spin(u32 cycles);
+
+static void talk_to_pad(u32 port, const volatile u32 *bytes, u32 count, volatile u32 *result) {
+    const u32 select = 0x1003 | port << 13;
+    u32       i;
+    for (i = 0; i <= count; ++i)
+        result[i] = 0;
+    SIO_CTRL = 0x40;
+    SIO_MODE = 0x0D;
+    SIO_BAUD = 0x88;
+    SIO_CTRL = (u16)select;
+    spin(500);
+    for (i = 0; i < count; ++i) {
+        u32 patience;
+        (void)SIO_DATA; /* Beetle receives only after a read, and the SDK does one too */
+        I_STAT   = ~0x80u;
+        SIO_DATA = (u8)bytes[i];
+        while (!(SIO_STAT & 2)) {
+        }
+        result[1 + i] = SIO_DATA;
+        result[0]     = i + 1;
+        for (patience = 400; patience != 0 && !(I_STAT & 0x80); --patience) {
+        }
+        if (patience == 0)
+            break;
+        SIO_CTRL = (u16)(select | 0x10);
+        spin(200);
+    }
+    SIO_CTRL = 0;
+    spin(1000);
+}
+
 /* About `cycles` CPU cycles: two instructions a turn, from the I-cache. */
 static void spin(u32 cycles) {
     u32 turns = cycles / 2;
@@ -153,6 +198,11 @@ __attribute__((section(".start"), used, noreturn)) void _start(void) {
                     result[2 + count++] = GPUREAD;
                 continue;
             case OP_GTE: read = run_gte(address, value, mask); break;
+            case OP_PAD:
+                talk_to_pad(address, op + 4, value, result + 2 + count);
+                count += 1 + value;
+                op += (value + 3) & ~3u;
+                continue;
             default:
                 result[1] = count;
                 result[0] = DONE_MAGIC;

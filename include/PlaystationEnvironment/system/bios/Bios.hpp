@@ -25,7 +25,7 @@ class SystemMemory;
  * event, thread and exception blocks it leads to.
  *
  * Functions that are not there are logged once by name and return 0. Files, the
- * disc drive, pads and memory cards are among them for now.
+ * disc drive and memory cards are among them for now.
  */
 class Bios {
     public:
@@ -131,6 +131,11 @@ class Bios {
 
     p_word initTimer(unsigned timer, p_word reload, p_word flags);
 
+    // Pads
+    void   initPads(p_word first, p_word firstSize, p_word second, p_word secondSize);
+    void   readPads();
+    p_word padWord() const;
+
     RecompiledEnvironment &environment_;
     CpuState              &cpu_;
     SystemMemory          &memory_;
@@ -145,6 +150,9 @@ class Bios {
     p_word                hook_      = 0; ///< HookEntryInt's buffer; 0 for none
     p_word                nextToken_ = 0;
     std::array<bool, 4>   clearTimer_{}; ///< the handler acknowledges timers 0-2 and VBlank itself
-    bool                  clearPad_ = false;
+    bool                  clearPad_ = false; ///< the pad handler acknowledges VBlank
+    bool                  padsStarted_ = false;
+    std::array<p_word, 2> padBuffer_{};
+    p_word                padWordAt_ = 0; ///< PAD_init2's address for the buttons; 0 for none
     std::array<bool, 11>  autoAcknowledge_{};
 };

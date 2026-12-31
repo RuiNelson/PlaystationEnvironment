@@ -48,6 +48,8 @@ python3 tools/beetle/compare.py --beetle build-beetle/beetle_run \
     --ours build/playstation_environment_run_program programs/*.exe
 ```
 
+`--pad cross+up` holds buttons down on both, and `--analog` plugs in a DualShock.
+
 To have them among the tests, configure the library with
 `-DPLAYSTATION_ENVIRONMENT_BEETLE_RUN=.../beetle_run` and
 `-DPLAYSTATION_ENVIRONMENT_TEST_PROGRAMS=.../programs`, both as full paths.

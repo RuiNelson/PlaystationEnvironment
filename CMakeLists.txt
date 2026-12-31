@@ -233,6 +233,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     playstation_environment_test(environment)
     playstation_environment_test(bios)
     playstation_environment_test(recompiled)
+    playstation_environment_test(controllers)
 
     # Runs a PS1 program through the test interpreter; see tools/beetle/compare.py.
     add_executable(playstation_environment_run_program tests/programs/run_program.cpp)

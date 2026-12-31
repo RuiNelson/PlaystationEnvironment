@@ -42,3 +42,6 @@ beetle-out/
 screenshot_*.png
 vram_*.png
 window_demo_*.png
+
+# Local settings
+controls.yaml

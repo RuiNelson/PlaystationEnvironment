@@ -1,0 +1,87 @@
+# The controller port's registers, and how long things take. The data register is read
+# before each byte is sent, because Beetle does not receive otherwise. Two bits of the
+# status are left out: 2, sending finished, which Beetle does not have, and at times 0,
+# room for another byte, which psx-spx has go up as soon as a byte is on its way.
+plugged digital
+w16 1F80104A 0040
+r32 1F801044 mask 3FB = 00000001
+r16 1F801048 = 0000
+r16 1F80104A = 0000
+r16 1F80104E = 0000
+w16 1F801048 FFFF
+r16 1F801048 = 013F
+w16 1F801048 000D
+w16 1F80104E 0088
+r16 1F80104E = 0088
+w16 1F80104A 3F2F
+r16 1F80104A = 3F2F
+w16 1F80104A 0000
+
+# One byte with the pad selected: received after 8 bits of 88h cycles, and some
+# time later the pad asks for the next one
+w32 1F801074 0
+w16 1F80104A 1003
+wait 400
+w32 1F801070 0
+w32 1F801128 0
+w32 1F801124 0
+r8  1F801040 mask 0 = 00
+w8  1F801040 01
+r32 1F801044 mask 3FA = 00000000
+until 1F801044 2 2
+r16 1F801120 within 60 = 04F9
+r32 1F801044 mask 103 = 00000003  # not bit 9: Beetle's pads ask for more almost at once
+until 1F801070 80 80
+r16 1F801120 within 60 = 05AC
+r32 1F801044 mask 203 = 00000203
+r8  1F801040 = FF
+r32 1F801044 mask 203 = 00000201
+# The interrupt is taken back in both places
+w32 1F801070 FFFFFF7F
+r32 1F801070 mask 80 = 00000000
+wait 400
+w16 1F80104A 1013
+r32 1F801044 mask 3FB = 00000001
+r32 1F801070 mask 80 = 00000000
+
+# The next byte: the pad's kind
+r8  1F801040 mask 0 = 00
+w8  1F801040 42
+wait 800
+r32 1F801044 mask 3FB = 00000203
+r8  1F801040 = 41
+r8  1F801040 = 41
+
+# Letting go of the pad in the middle starts it over
+w16 1F80104A 0000
+wait 200
+w16 1F80104A 1013
+wait 200
+w32 1F801070 0
+r8  1F801040 mask 0 = 00
+w8  1F801040 42
+wait 1000
+r32 1F801044 mask 3FB = 00000003
+r32 1F801070 mask 80 = 00000000
+r8  1F801040 = FF
+w16 1F80104A 0000
+
+# Nothing is sent while the transmitter is off, and nobody answers in an empty port
+w16 1F80104A 0002
+r8  1F801040 mask 0 = 00
+w8  1F801040 01
+wait 1000
+r32 1F801044 mask 3FB = 00000000
+w16 1F80104A 0040
+w16 1F801048 000D
+w16 1F80104E 0088
+w16 1F80104A 3003
+wait 200
+w32 1F801070 0
+r8  1F801040 mask 0 = 00
+w8  1F801040 01
+wait 1000
+r32 1F801044 mask 3FB = 00000203
+r32 1F801070 mask 80 = 00000080
+r8  1F801040 = FF
+w16 1F80104A 0040

@@ -3,16 +3,23 @@
 //
 //   playstation_environment_window_demo [--vsync 0-3] [--filter nearest|bilinear|hybrid|metalfx]
 //       [--integer] [--fullscreen] [--turbo N] [--frames N] [--capture] [--hires] [--pal]
+//   playstation_environment_window_demo --config-controls
+//
+// Player 1 moves the ball (keys: arrows; the pad's left stick in analog mode), Cross
+// and Square try the motors. B, or the gamepad's guide button, is Analog.
 //
 // Ctrl+F fullscreen, Ctrl+Q quit, Ctrl+R restart, Ctrl+P picture, Ctrl+S VRAM.
 
+#include "config/controls/ControlsConfigUI.hpp"
 #include "system/PlaystationEnvironment.hpp"
 #include "system/graphics/Capture.hpp"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 
@@ -57,6 +64,7 @@ class WindowDemo final : public PlaystationEnvironment {
         const auto began = std::chrono::steady_clock::now();
         for (std::uint64_t frame = 0; !shouldQuit() && (frames == 0 || frame < frames); ++frame) {
             const p_word page = hires ? 0 : (frame & 1) * 256;
+            readPad();
             build(static_cast<double>(frame) / 60, width, height, page);
             bus.writeWord(0x1F8010A0, kList);
             bus.writeWord(0x1F8010A8, 0x01000401);
@@ -75,6 +83,55 @@ class WindowDemo final : public PlaystationEnvironment {
             vramImage(gpu()).printToPNG("window_demo_vram.png");
         }
     }
+
+    /// Talks to the pad as a driver would, byte by byte, and turns the motors on.
+    void readPad() {
+        auto      &bus      = memory();
+        const auto exchange = [&bus](p_byte sent) {
+            bus.writeByte(0x1F801040, sent);
+            while ((bus.readWord(0x1F801044) & 2) == 0) {
+            }
+            const p_byte reply = bus.readByte(0x1F801040);
+            // It asks for the next byte within some 200 cycles, or not at all.
+            for (int i = 0; i < 2000 && (bus.readWord(0x1F801044) & 0x200) == 0; ++i) {
+            }
+            bus.writeHalf(0x1F80104A, 0x1013);
+            return reply;
+        };
+        bus.writeHalf(0x1F801048, 0x0D);
+        bus.writeHalf(0x1F80104E, 0x88);
+        const auto command = [&](std::initializer_list<p_byte> bytes) {
+            std::array<p_byte, 8> data{};
+            std::size_t           i = 0;
+            bus.writeHalf(0x1F80104A, 0x1013);
+            exchange(0x01);
+            for (const p_byte byte : bytes)
+                data[i++] = exchange(byte);
+            bus.writeHalf(0x1F80104A, 0);
+            return data;
+        };
+        if (!motorsReady_) {
+            command({0x43, 0, 1, 0, 0, 0, 0, 0});
+            command({0x4D, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF});
+            command({0x43, 0, 0, 0, 0, 0, 0, 0});
+            motorsReady_ = true;
+        }
+        const p_word held = ~buttons_;
+        const auto   data = command({0x42, 0, static_cast<p_byte>(held >> 15 & 1), static_cast<p_byte>((held >> 14 & 1) * 255),
+                                     0, 0, 0, 0});
+        buttons_          = data[2] | data[3] << 8 | 0xFFFF0000u;
+        const auto down   = [this](unsigned bit) { return (buttons_ >> bit & 1) == 0 ? 1.0 : 0.0; };
+        ballX_ += 3 * (down(5) - down(7));
+        ballY_ += 3 * (down(6) - down(4));
+        if (data[0] == 0x73) {
+            ballX_ += (data[6] - 0x80) / 30;
+            ballY_ += (data[7] - 0x80) / 30;
+        }
+    }
+
+    double ballX_ = 0, ballY_ = 0;
+    p_word buttons_     = 0xFFFFFFFF;
+    bool   motorsReady_ = false;
 
     void build(double time, int width, int height, p_word page) {
         p_word     at    = kList + 4;
@@ -96,7 +153,8 @@ class WindowDemo final : public PlaystationEnvironment {
         put(0x00000040), put(point(0, height)), put(0x00200020), put(point(width, height));
         for (int quad = 0; quad < 2; ++quad) {
             const double angle = time * (quad == 0 ? 1 : -1.7), size = height * (quad == 0 ? 0.42 : 0.22);
-            const double x = width * (quad == 0 ? 0.42 : 0.72), y = height * 0.5;
+            const double x = width * (quad == 0 ? 0.42 : 0.72) + (quad == 0 ? 0 : ballX_);
+            const double y = height * 0.5 + (quad == 0 ? 0 : ballY_);
             const auto   corner = [&](double dx, double dy) {
                 return point(x + size * (dx * std::cos(angle) - dy * std::sin(angle)),
                              y + size * (dx * std::sin(angle) + dy * std::cos(angle)));
@@ -143,6 +201,8 @@ int main(int argc, char **argv) {
             hires = true;
         else if (option == "--pal")
             pal = true;
+        else if (option == "--config-controls")
+            return runControlsConfig() ? 0 : 1;
         else {
             std::fprintf(stderr, "unknown option %s\n", argv[i]);
             return 2;

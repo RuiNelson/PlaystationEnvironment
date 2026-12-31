@@ -7,6 +7,7 @@ class HeadlessConsole final : public PlaystationEnvironment {
     public:
     explicit HeadlessConsole(VideoStandard standard = VideoStandard::NTSC) {
         setVideoStandard(standard);
+        controllers().setConfiguration(ControlsConfigStore::defaults()); // whatever controls.yaml says
         resetHardware();
     }
 

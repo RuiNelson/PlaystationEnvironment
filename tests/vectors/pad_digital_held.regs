@@ -1,0 +1,11 @@
+# A digital pad, with buttons held
+plugged digital cross+up+l1+start
+
+# Read: address, command, then the buttons. Longer than the pad answers, on purpose
+pad 0 014200000000000000 = FF415AE7BB
+pad 0 01420000000000000000000000 = FF415AE7BB
+# The other port has a digital pad at rest. Then an address and a command that nothing
+# answers to
+pad 1 0142000000 = FF415AFFFF
+pad 0 0242000000 = FF
+pad 0 0143 = FF41

@@ -2,6 +2,9 @@
 
 #include "data_types.hpp"
 #include "system/cpu/Executable.hpp"
+#include "system/controllers/Controllers.hpp"
+#include "system/controllers/Pad.hpp"
+#include "system/controllers/SerialPort.hpp"
 #include "system/cpu/InterruptController.hpp"
 #include "system/graphics/Display.hpp"
 #include "system/graphics/GPU.hpp"
@@ -14,6 +17,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -166,6 +170,14 @@ class PlaystationEnvironment {
     Display &display() {
         return display_;
     }
+    /// The keyboard and gamepads of the host.
+    Controllers &controllers() {
+        return controllers_;
+    }
+    /// What is plugged into controller port 0 or 1. Needs the scheduler's lock.
+    Pad &pad(unsigned port) {
+        return pads_[port & 1];
+    }
     /// Part of the CPU: for the CPU thread only.
     GTE &gte() {
         return gte_;
@@ -202,7 +214,7 @@ class PlaystationEnvironment {
     virtual void onReset() {
     }
 
-    /// A key pressed with Alt/Option held, for debugging. Called on the main
+    /// A key or gamepad button pressed with Alt/Option held, for debugging. Called on the main
     /// thread, so guard what it shares with the CPU thread.
     virtual void handleOptionHotkey(OptionHotkeyCode code) {
         (void)code;
@@ -237,6 +249,7 @@ class PlaystationEnvironment {
     void powerOn(bool isRestart);
     void powerOff();
     void onVBlank();
+    void plugPads();
     void updateSpeed();
     void logStatus();
     void handleKey(const SDL_KeyboardEvent &key);
@@ -259,6 +272,10 @@ class PlaystationEnvironment {
     GPU                 gpu_;
     Display             display_;
     GTE                 gte_;
+    Controllers         controllers_;
+    std::array<Pad, 2>  pads_;
+    SerialPort          serialPort_;
+    std::uint32_t       padsConfigured_ = 0; ///< Controllers::configurationGeneration() they follow
 
     VideoStandard              videoStandard_ = VideoStandard::NTSC;
     std::atomic<std::uint32_t> turbo_{1};

@@ -80,6 +80,68 @@ inline p_word hashOfGTE(p_word command, p_word seed, p_word count, std::vector<p
     return hash;
 }
 
+/// Holds "[button+button|none] [lx,ly,rx,ry]" on the pad in port 0.
+inline void hold(PlaystationEnvironment &console, const std::string &buttons, const std::string &sticks) {
+    PadState           state;
+    std::istringstream names(buttons);
+    for (std::string name; std::getline(names, name, '+');)
+        for (std::size_t i = 0; i < 16; ++i)
+            if (SDL_strcasecmp(controlNames()[i], name.c_str()) == 0)
+                state.buttons |= static_cast<p_half>(1u << i);
+    if (!sticks.empty()) {
+        p_byte *const      axes[] = {&state.leftX, &state.leftY, &state.rightX, &state.rightY};
+        std::istringstream values(sticks);
+        std::string        value;
+        for (p_byte *axis : axes) {
+            std::getline(values, value, ',');
+            *axis = static_cast<p_byte>((static_cast<int>(std::strtod(value.c_str(), nullptr) * 32767) + 0x8000) >> 8);
+        }
+    }
+    console.controllers().setRemoteState(0, state);
+}
+
+/// Puts a digital pad or a DualShock in port 0, and a digital one in port 1. They
+/// are there from the next VBlank or resetHardware() on.
+inline void plugIn(PlaystationEnvironment &console, bool analog) {
+    ControlsConfigStore store = ControlsConfigStore::defaults();
+    store.player1.pad         = analog ? PadKind::DualShock : PadKind::Digital;
+    store.player2.pad         = PadKind::Digital;
+    console.controllers().setConfiguration(store);
+}
+
+/// The kernel's way of talking to a pad, as in tools/beetle/player/player.c.
+template <typename Advance>
+std::string talkToPad(PlaystationEnvironment &console, p_word port, const std::string &bytes, const Advance &advance) {
+    SystemMemory &memory = console.memory();
+    const auto    select = static_cast<p_half>(0x1003 | port << 13);
+    std::string   reply;
+    memory.writeHalf(0x1F80104A, 0x40);
+    memory.writeHalf(0x1F801048, 0x0D);
+    memory.writeHalf(0x1F80104E, 0x88);
+    memory.writeHalf(0x1F80104A, select);
+    advance(500);
+    for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
+        memory.readByte(0x1F801040);
+        memory.writeWord(0x1F801070, ~0x80u);
+        memory.writeByte(0x1F801040, static_cast<p_byte>(std::stoul(bytes.substr(i, 2), nullptr, 16)));
+        while ((memory.readWord(0x1F801044) & 2) == 0)
+            advance(20);
+        char text[3];
+        std::snprintf(text, sizeof text, "%02X", memory.readByte(0x1F801040));
+        reply += text;
+        int patience = 100;
+        while (--patience != 0 && (memory.readWord(0x1F801070) & 0x80) == 0)
+            advance(20);
+        if (patience == 0)
+            break;
+        memory.writeHalf(0x1F80104A, select | 0x10);
+        advance(200);
+    }
+    memory.writeHalf(0x1F80104A, 0);
+    advance(1000);
+    return reply;
+}
+
 /**
  * Replays a register script (tools/beetle/record.py describes the format) and
  * compares every read with what Beetle PSX gave. Returns how many differ. With
@@ -122,6 +184,25 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
         if (name == "gp0") {
             for (p_word word = 0; text >> word;)
                 memory.writeWord(0x1F801810, word);
+            continue;
+        }
+        if (name == "plugged") {
+            std::string kind, buttons, sticks;
+            text >> kind >> buttons >> sticks;
+            plugIn(console, kind == "analog");
+            advance(Scheduler::kClockHz / 50);
+            hold(console, buttons, sticks);
+            continue;
+        }
+        if (name == "pad") {
+            std::string port, bytes, equals, expected;
+            text >> port >> bytes >> equals >> expected;
+            const std::string reply = talkToPad(console, port == "1" ? 1 : 0, bytes, advance);
+            if (equals != "=" || reply != expected) {
+                std::fprintf(stderr, "%s:%d: the pad answers %s, Beetle's %s\n", path.c_str(), number, reply.c_str(),
+                             expected.c_str());
+                ++failures;
+            }
             continue;
         }
         if (name == "gte") {

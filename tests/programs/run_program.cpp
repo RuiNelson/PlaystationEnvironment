@@ -1,13 +1,16 @@
 // Runs a PS1 program on the library through the test interpreter.
 //
 //   run_program PROGRAM.exe [--frames N] [--picture FILE.png] [--find FILE.rgb] [--delay CYCLES]
+//       [--analog] [--pad BUTTON+BUTTON[:LX,LY,RX,RY]]
 //
 // Prints what the program wrote to its console. --find looks for a picture of
 // Beetle PSX's among the frames (tools/beetle/compare.py makes and passes it):
 // exit status 0 if one is the same, 3 if none is. --delay lets the console run
-// that long before the program starts.
+// that long before the program starts. Both ports have a digital pad, or port 0 a
+// DualShock with --analog; --pad holds buttons on it, and sticks (-1 to 1).
 
 #include "support/Interpreter.hpp"
+#include "support/RegisterScript.hpp"
 #include "system/graphics/Capture.hpp"
 #include "util/Logger.hpp"
 
@@ -67,13 +70,18 @@ struct Wanted {
 } // namespace
 
 int main(int argc, char **argv) {
-    std::string   program, output, find;
+    std::string   program, output, find, held = "none";
+    bool          analog = false;
     std::uint64_t frames = 120, delay = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
         const char            *value  = i + 1 < argc ? argv[i + 1] : "";
         if (option == "--frames")
             frames = std::strtoull(value, nullptr, 10), ++i;
+        else if (option == "--analog")
+            analog = true;
+        else if (option == "--pad")
+            held = value, ++i;
         else if (option == "--delay")
             delay = std::strtoull(value, nullptr, 10), ++i;
         else if (option == "--picture")
@@ -84,6 +92,9 @@ int main(int argc, char **argv) {
             program = option;
     }
     Interpreter console;
+    plugIn(console, analog);
+    console.powerCycle(); // so that they were there from the start
+    hold(console, held.substr(0, held.find(':')), held.find(':') == std::string::npos ? "" : held.substr(held.find(':') + 1));
     {
         const auto guard = console.scheduler().lock();
         console.scheduler().advance(delay);

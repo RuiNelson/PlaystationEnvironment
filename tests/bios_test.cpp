@@ -235,6 +235,41 @@ void interruptHook() {
     CHECK(rig.memory.readWord(kText) >= 6);
 }
 
+/// InitPAD2 and StartPAD2, as most programs without Sony's libraries use them.
+void pads() {
+    Rig          rig;
+    const p_word one = kText, two = kText + 0x40;
+    PadState     state;
+    state.buttons = padBit(PadButton::Cross) | padBit(PadButton::Up);
+    rig.console.controllers().setRemoteState(0, state);
+    rig.memory.writeByte(one, 0x55);
+    rig.call(0xB0, 0x12, {one, 0x22, two, 0x22});
+    CHECK_EQUAL(rig.memory.readByte(one), 0);
+    rig.call(0xB0, 0x13);
+    rig.console.loadCode(0x80010000, {0x1000FFFF, kNop}); // for ever
+    rig.console.runFrames(3);
+    CHECK_EQUAL(rig.memory.readWord(one), 0xBFEF4100u); // status, kind, buttons
+    CHECK_EQUAL(rig.memory.readWord(two), 0xFFFF4100u);
+    rig.console.bios().handleInterrupt(); // the one that has just come
+    CHECK_EQUAL(rig.memory.readWord(0x1F801070) & 1, 0u);
+
+    rig.call(0xB0, 0x14);
+    rig.console.controllers().setRemoteState(0, {});
+    rig.console.loadCode(0x80010000, {0x1000FFFF, kNop});
+    rig.console.runFrames(2);
+    CHECK_EQUAL(rig.memory.readWord(one), 0xBFEF4100u); // stopped
+
+    // With nothing in the ports.
+    ControlsConfigStore none = ControlsConfigStore::defaults();
+    none.player1.enabled = none.player2.enabled = false;
+    rig.console.controllers().setConfiguration(none);
+    CHECK_EQUAL(rig.call(0xB0, 0x15, {0x20000001, kText + 0x80, 0, 0}), 2u);
+    rig.console.loadCode(0x80010000, {0x1000FFFF, kNop});
+    rig.console.runFrames(3);
+    CHECK_EQUAL(rig.memory.readWord(kText + 0x80), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.call(0xB0, 0x15, {1, kText + 0x80, 0, 0}), 0u);
+}
+
 void criticalSections() {
     Rig rig;
     rig.cpu.r[CpuState::A0] = 1;
@@ -318,6 +353,7 @@ int main() {
     events();
     timerEvent();
     interruptHook();
+    pads();
     criticalSections();
     threads();
     jumpsAndTables();

@@ -45,8 +45,10 @@ def compare(program: Path, arguments: argparse.Namespace) -> bool:
         if arguments.keep:
             work = arguments.keep / program.stem
             work.mkdir(parents=True, exist_ok=True)
+        analog = ["--analog"] if arguments.analog else []
+        beetle = [*analog, "--option", "beetle_psx_analog_toggle=enabled", "--pad", f"0:{arguments.pad}"]
         run = subprocess.run([str(arguments.beetle), "--frames", str(arguments.frame), "--output", str(work),
-                              str(program)], capture_output=True, text=True)
+                              *beetle, str(program)], capture_output=True, text=True)
         if run.returncode != 0:
             print(f"{program.stem}: Beetle failed\n{run.stderr}")
             return False
@@ -56,7 +58,8 @@ def compare(program: Path, arguments: argparse.Namespace) -> bool:
         wanted.write_bytes(struct.pack("<II", width, height) + bytes(byte >> 3 for byte in pixels))
         for delay in ("0", "283000"):
             run = subprocess.run([str(arguments.ours), str(program), "--frames", str(arguments.frame + 60), "--find",
-                                  str(wanted), "--picture", str(work / "ours.png"), "--delay", delay],
+                                  str(wanted), "--picture", str(work / "ours.png"), "--delay", delay, *analog,
+                                  "--pad", arguments.pad],
                                  capture_output=True, text=True)
             same = run.returncode == 0
             if same:
@@ -72,6 +75,8 @@ def main() -> None:
     parser.add_argument("--beetle", required=True, type=Path, help="the beetle_run executable")
     parser.add_argument("--ours", required=True, type=Path, help="the run_program executable")
     parser.add_argument("--frame", type=int, default=200, help="which of Beetle's frames to look for (default 200)")
+    parser.add_argument("--analog", action="store_true", help="a DualShock in port 0 instead of a digital pad")
+    parser.add_argument("--pad", default="none", help="buttons held in port 0, and sticks: cross+up:1,0,0,0")
     parser.add_argument("--keep", type=Path, help="leave the pictures in this folder")
     arguments = parser.parse_args()
     with ThreadPoolExecutor(4) as pool:

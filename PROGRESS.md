@@ -7,16 +7,18 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Stages 1 to 3 are done.** The library opens a window and draws, has the GTE,
-and runs real PS1 programs through a test interpreter: five PSn00bSDK examples
-give the same picture as Beetle PSX in every pixel. All tests pass in the shared
-and static variants and under the address and thread sanitizers. Only this Mac
-has been tried, not Linux or Windows. There is no sound or input yet.
+**Stages 1 to 4 are done.** The library opens a window and draws, has the GTE,
+takes input from keyboards and gamepads as digital pads or DualShocks, and runs
+real PS1 programs through a test interpreter: six PSn00bSDK examples give the same
+picture as Beetle PSX in every pixel. All tests pass in the shared and static
+variants and under the address and thread sanitizers. Only this Mac has been
+tried, not Linux or Windows, and no real gamepad: the tests use virtual ones.
+There is no sound yet.
 
 - [x] 1. Base, and the Beetle PSX tool
 - [x] 2. GPU
 - [x] 3. GTE, CPU state and BIOS core
-- [ ] 4. Pads
+- [x] 4. Pads
 - [ ] 5. SPU
 - [ ] 6. CD-ROM
 - [ ] 7. MDEC
@@ -26,15 +28,13 @@ has been tried, not Linux or Windows. There is no sound or input yet.
 
 ### Where to resume
 
-Stage 4, the pads. What the earlier stages left for it:
+Stage 5, the SPU. What the earlier stages left for it:
 
-- The serial port (1F801040h) is not there. The `io/pads` example runs up to it.
-- `Bios` has none of the pad functions: B(12h) to B(16h). B(5Bh), ChangeClearPAD,
-  only remembers its setting.
-- `Scheduler::Event` needs an entry for the serial port's timing, and
-  `Interrupt::Controller` is ready.
-- Alt/Option hotkeys work from the keyboard. The gamepad half comes with this
-  stage, as `Controllers` will own the gamepads.
+- `DMA::setDevice()` connects its channel, `Interrupt::SPU` is ready, and
+  `Scheduler::Event` needs an entry to move it forward.
+- `sound/vagsample` plays its samples on Cross and Circle, which `run_program` and
+  `compare.py` can now hold down (`--pad cross`). `beetle_run` writes the sound to
+  `sound.wav`, but nothing compares sound yet.
 
 Known limits of what is there:
 
@@ -44,8 +44,12 @@ Known limits of what is there:
   cards with stage 8. Until then they are logged by name and return 0.
 - Changing threads (B(10h)) works for hosts that can go on at any address, such
   as the interpreter. Recompiled code would need a stack for each thread.
-- To look at the window: `build/playstation_environment_window_demo` (its options
-  are at the top of `tests/manual/window_demo.cpp`). To run a PS1 program:
+- A DualShock does not go back to digital mode when a game stops reading it for a
+  second, as psx-spx says it does after a configuration command.
+- To look at the window and try a gamepad:
+  `build/playstation_environment_window_demo` (its options are at the top of
+  `tests/manual/window_demo.cpp`; `--config-controls` opens the controls screen).
+  To run a PS1 program:
   `build/playstation_environment_run_program PROGRAM.exe --picture out.png`.
 
 ## Goal
@@ -95,10 +99,9 @@ and builds unmodified on this Mac in a few seconds:
 - its EXE loader sits in expansion region 1, which therefore reads as zero.
 
 **PSn00bSDK examples:** all nine that the plan relies on build.
-`beginner/hello`, `graphics/gte`, `graphics/balls`, `demos/n00bdemo` and the menu of
-`sound/vagsample` give Beetle's picture exactly. `system/timer` shows counter
-values, which are close but not the same; `io/pads` needs stage 4,
-`mdec/mdecimage` stage 7, and `cdrom/cdxa` stage 6 and a disc image.
+`beginner/hello`, `graphics/gte`, `graphics/balls`, `demos/n00bdemo`, `io/pads` and
+the menu of `sound/vagsample` give Beetle's picture exactly. `system/timer` shows
+counter values, which are close but not the same; `mdec/mdecimage` needs stage 7, and `cdrom/cdxa` stage 6 and a disc image.
 
 **Hardware details that Beetle settled** are in the comments of
 `tests/vectors/*.regs`. The less obvious ones:
@@ -125,9 +128,14 @@ The rasteriser matched Beetle pixel for pixel on 1240 pictures of random
 primitives, and the GTE on 872,000 random register states, besides those the
 tests keep.
 
-Where Beetle and psx-spx disagree, the library follows psx-spx: I_MASK bits 11-15
-are always zero, GPUSTAT bit 25 follows bit 27 in DMA direction 3, and GP1(10h)
-indices repeat every 16.
+Where Beetle and psx-spx disagree, the library follows psx-spx:
+
+- I_MASK bits 11-15 are always zero;
+- GPUSTAT bit 25 follows bit 27 in DMA direction 3, and GP1(10h) indices repeat
+  every 16;
+- the serial port receives without the data register having been read first, and
+  has the "sending finished" bit;
+- a pad does not report L3 and R3 in digital mode.
 
 ## Source to reuse
 
@@ -207,6 +215,12 @@ flags and the hardware division.
 **SPU:** 24 voices, ADSR, noise, pitch modulation, reverb, SPU interrupt, CD/XA
 input. It advances on the scheduler clock and feeds a lock-free ring to SDL,
 because games read voice state back. MDE renders in the audio callback instead.
+
+**Input:** `Controllers` turns SDL's events into what two players hold; `Pad` is
+the protocol, and `SerialPort` the console's end of it. SDL sends gamepad events
+with a lock of its own taken, so that lock always comes before the scheduler's and
+never after it: motors are set from the main thread, and the Analog button is
+picked up at VBlank.
 
 **Recompiler support** is in `RecompiledEnvironment`, a subclass, so that
 hand-written games do not carry it. The GTE is in the root class, for both.

@@ -23,6 +23,7 @@ class Interpreter final : public RecompiledEnvironment {
 
     explicit Interpreter(VideoStandard standard = VideoStandard::NTSC) {
         setVideoStandard(standard);
+        controllers().setConfiguration(ControlsConfigStore::defaults()); // whatever controls.yaml says
         resetHardware();
         onPowerOn();
         bios().setConsole([this](std::string_view line) { console.emplace_back(line); });
@@ -34,6 +35,10 @@ class Interpreter final : public RecompiledEnvironment {
     int                      exitCode = 0;
     std::string              fault; ///< why it cannot go on; empty while it can
 
+    void powerCycle() {
+        resetHardware();
+        onPowerOn();
+    }
     bool load(const std::string &path) {
         return start(path);
     }

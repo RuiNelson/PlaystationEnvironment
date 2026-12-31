@@ -63,6 +63,10 @@ constexpr std::array<p_word, 11> kInterruptClass = {0xF0000001, 0xF0000002, 0xF0
 
 constexpr p_word kInterruptStatus = 0x1F801070;
 constexpr p_word kInterruptMask   = 0x1F801074;
+/// PAD_init2's own buffers, in kernel memory.
+constexpr p_word kPadBuffers = 0x8000C100;
+constexpr p_word kPadSize    = 0x22;
+
 constexpr p_word kTimerBase       = 0x1F801100;
 constexpr p_word kGP0             = 0x1F801810;
 constexpr p_word kGP1             = 0x1F801814;
@@ -88,7 +92,10 @@ void Bios::reset() {
     hook_      = 0;
     nextToken_ = 0;
     clearTimer_.fill(true);
-    clearPad_ = true;
+    clearPad_    = true;
+    padsStarted_ = false;
+    padBuffer_.fill(0);
+    padWordAt_ = 0;
     autoAcknowledge_.fill(false);
 
     for (unsigned i = 0; i < 0xC0; ++i)
@@ -518,6 +525,40 @@ Bios::Flow Bios::callB(unsigned number) {
             }
             return changeThread(memory_.readWord(kTableOfTables + 0x10) + (a0 & 0xFFFF) * kThreadSize,
                                 cpu_.r[CpuState::RA]);
+        case 0x12:
+            initPads(a0, a1, argument(2), argument(3));
+            give(1);
+            break;
+        case 0x13:
+            // The pads are read in the VBlank handler after the timers', which
+            // would otherwise acknowledge it and leave.
+            padsStarted_   = true;
+            clearTimer_[3] = false;
+            memory_.writeWord(kInterruptStatus, ~1u);
+            memory_.writeWord(kInterruptMask, memory_.readWord(kInterruptMask) | 1);
+            give(1);
+            break;
+        case 0x14:
+            padsStarted_ = false;
+            give(1);
+            break;
+        case 0x15:
+            if ((a0 & ~1u) != 0x20000000) {
+                give(0);
+                break;
+            }
+            initPads(kPadBuffers, kPadSize, kPadBuffers + kPadSize + 2, kPadSize);
+            padWordAt_ = a1;
+            callB(0x13);
+            give(2);
+            break;
+        case 0x16: {
+            const p_word word = padWord();
+            if (padWordAt_ != 0)
+                memory_.writeWord(padWordAt_, word);
+            give(word);
+            break;
+        }
         case 0x17: throw ReturnFromException{};
         case 0x18:
             hook_ = 0;
@@ -791,6 +832,12 @@ void Bios::runHandlers() {
             for (const unsigned timer : {2u, 1u, 0u})
                 if ((pending() & 0x10u << timer) != 0)
                     timerInterrupt(timer);
+        } else if (priority == 2) {
+            if (padsStarted_ && (pending() & interruptBit(Interrupt::VBlank)) != 0) {
+                readPads();
+                if (clearPad_)
+                    memory_.writeWord(kInterruptStatus, ~1u);
+            }
         } else if (priority == 3) {
             for (unsigned source = 0; source < kInterruptClass.size(); ++source) {
                 if ((pending() >> source & 1) == 0)
@@ -834,6 +881,50 @@ void Bios::loadJump(p_word buffer) {
     for (unsigned i = 0; i < 8; ++i)
         cpu_.r[CpuState::S0 + i] = memory_.readWord(buffer + 0x0C + 4 * i);
     cpu_.r[CpuState::GP] = memory_.readWord(buffer + 0x2C);
+}
+
+// ── Pads ─────────────────────────────────────────────────────────────────────
+
+void Bios::initPads(p_word first, p_word firstSize, p_word second, p_word secondSize) {
+    padBuffer_ = {first, second};
+    padWordAt_ = 0;
+    fill(first, 0, firstSize);
+    fill(second, 0, secondSize);
+}
+
+/// A status byte, 0 or FFh for no answer, then what the pad sent without 5Ah.
+void Bios::readPads() {
+    for (unsigned port = 0; port < 2; ++port) {
+        const p_word buffer = padBuffer_[port];
+        if (buffer == 0)
+            continue;
+        std::vector<p_byte> data;
+        {
+            const auto guard = environment_.scheduler().lock();
+            data             = environment_.pad(port).readAll();
+        }
+        const bool there = data.size() >= 2;
+        memory_.writeByte(buffer, there ? 0x00 : 0xFF);
+        if (!there)
+            continue;
+        memory_.writeByte(buffer + 1, data[0]);
+        for (std::size_t i = 2; i < data.size(); ++i)
+            memory_.writeByte(buffer + static_cast<p_word>(i), data[i]);
+    }
+    if (padWordAt_ != 0)
+        memory_.writeWord(padWordAt_, padWord());
+}
+
+/// Both pads' buttons in one word, for PAD_dr: only digital pads count.
+p_word Bios::padWord() const {
+    p_word word = 0;
+    for (unsigned port = 0; port < 2; ++port) {
+        const p_word buffer = padBuffer_[port];
+        const bool   good   = buffer != 0 && memory_.readByte(buffer) == 0 && memory_.readByte(buffer + 1) == 0x41;
+        const p_word half   = good ? p_word{memory_.readByte(buffer + 2)} << 8 | memory_.readByte(buffer + 3) : 0xFFFF;
+        word |= half << (16 * port);
+    }
+    return word;
 }
 
 // ── Timers and GPU ───────────────────────────────────────────────────────────
