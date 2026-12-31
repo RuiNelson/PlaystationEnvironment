@@ -34,6 +34,14 @@ interlaced at 60 fields a second. Its source also builds as a PS1 program, which
 rate on Beetle PSX, so it is the first program written for both. Its README tells how.
 A CTest test loads its disc, plays its film and looks at the ride.
 
+**Lost Island** (`examples/lost_island`) is a game that is being made with the library: a
+young woman alone on an island, at 320x240 and 30 pictures a second, native and as a PS1
+program. Its first part is to be the beach and the jungle, in eight stages. Done are the C
+library, the hardware layer without sound, the engine's drawing, ground, bodies and camera,
+and the look of the island and of Maria Beatriz, who can walk about. To come: 4. animals and
+fighting; 5. sound; 6. the whole part on the PC; 7. cutting it to the console's speed;
+8. balance and documentation. The owner judges the look first.
+
 ### Where to resume
 
 The plan is finished; what comes next is the owner's to say. What has never been tried,

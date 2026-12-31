@@ -29,6 +29,7 @@ what was found out about the hardware. Read both first, and keep them true.
 | `tests/manual/` | the window demo |
 | `examples/triangle/` | the README's example, also a CMake project of its own |
 | `examples/pelican/` | the large example, native and as a PS1 program; its README explains it |
+| `examples/lost_island/` | a game in four layers, native and as a PS1 program; its README explains them |
 | `tools/beetle/` | the reference emulator: a separate project, never part of the library's build |
 | `python/`, `docs/` | the remote client and the protocol |
 

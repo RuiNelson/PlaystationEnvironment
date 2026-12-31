@@ -51,6 +51,7 @@ window_demo_*.png
 *.iso
 *.chd
 pelican-disc/
+lost-island-disc/
 
 # Local settings
 controls.yaml

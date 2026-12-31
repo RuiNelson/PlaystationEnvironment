@@ -46,6 +46,46 @@ void checksum(Sector &sector, std::size_t from, std::size_t to) {
         sector[to + i] = static_cast<Byte>(sum >> (8 * i));
 }
 
+/// The codes by which a drive repairs what it cannot read: ECMA-130's, over bytes as a field of 256
+/// numbers. Each of `lines` ways through the data gets two bytes, one `lines` after the other.
+void repairCodes(Sector &sector, std::size_t lines, std::size_t length, std::size_t apart, std::size_t step, std::size_t to) {
+    static const auto kPowers = [] { // of 2
+        std::array<Byte, 510> powers{};
+        for (unsigned i = 0, value = 1; i < 510; ++i, value = value << 1 ^ (value >= 128 ? 0x11Du : 0u))
+            powers[i] = static_cast<Byte>(value);
+        return powers;
+    }();
+    static const auto kLogarithms = [] {
+        std::array<std::size_t, 256> logarithms{};
+        for (std::size_t i = 0; i < 255; ++i)
+            logarithms[kPowers[i]] = i;
+        return logarithms;
+    }();
+    const auto times = [](Byte value, std::size_t power) { return value == 0 ? Byte{0} : kPowers[kLogarithms[value] + power]; };
+    for (std::size_t line = 0; line < lines; ++line) {
+        // With the two bytes p and q at its end, the line's sum is 0, and so is the sum with the
+        // last byte taken once, the one before it twice, the next four times and so on.
+        Byte sum = 0, weighted = 0;
+        for (std::size_t i = 0; i < length; ++i) {
+            const Byte value = sector[12 + (line / 2 * apart + line % 2 + i * step) % (lines * length)];
+            sum ^= value;
+            weighted ^= times(value, length + 1 - i);
+        }
+        const Byte p              = times(sum ^ weighted, 255 - kLogarithms[3]);
+        sector[to + line]         = p;
+        sector[to + line + lines] = sum ^ p;
+    }
+}
+void addRepairCodes(Sector &sector) {
+    // The sector's place on the disc does not count in mode 2.
+    std::array<Byte, 4> place;
+    std::copy_n(sector.begin() + 12, 4, place.begin());
+    std::fill_n(sector.begin() + 12, 4, Byte{0});
+    repairCodes(sector, 86, 24, 2, 86, 2076);
+    repairCodes(sector, 52, 43, 86, 88, 2248);
+    std::ranges::copy(place, sector.begin() + 12);
+}
+
 /// Mode 2; its place on the disc is filled in later.
 Sector makeSector(std::array<Byte, 4> kind) {
     Sector sector{};
@@ -59,6 +99,7 @@ Sector dataSector(const Byte *data, std::size_t size, std::array<Byte, 4> kind =
     Sector sector = makeSector(kind);
     std::copy_n(data, std::min<std::size_t>(size, 2048), sector.begin() + 24);
     checksum(sector, 16, 2072);
+    addRepairCodes(sector);
     return sector;
 }
 /// Nothing anybody listens to: the drive does not even mention it.

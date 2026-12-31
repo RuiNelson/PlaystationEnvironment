@@ -260,6 +260,9 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/pelican_test_files")
     set_tests_properties(pelican PROPERTIES TIMEOUT 120 ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 
+    # A game in four layers, for this computer and the console.
+    add_subdirectory(examples/lost_island)
+
     # The Python client, alone and playing a small game.
     add_executable(playstation_environment_remote_host tests/programs/remote_host.cpp)
     target_link_libraries(playstation_environment_remote_host PRIVATE PlaystationEnvironment)
