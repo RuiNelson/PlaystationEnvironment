@@ -42,6 +42,10 @@ class Interpreter final : public RecompiledEnvironment {
     bool load(const std::string &path) {
         return start(path);
     }
+    /// The program on the disc in the drive.
+    bool loadFromDisc() {
+        return startDisc();
+    }
     /// Puts code at @p address and makes it the program.
     void loadCode(p_word address, const std::vector<p_word> &code) {
         for (std::size_t i = 0; i < code.size(); ++i)

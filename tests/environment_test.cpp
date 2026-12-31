@@ -1,6 +1,7 @@
 // Lifecycle and interrupts with the real threads running.
 
 #include "support/Check.hpp"
+#include "support/TestDisc.hpp"
 #include "system/PlaystationEnvironment.hpp"
 
 #include <atomic>
@@ -270,10 +271,114 @@ void hotkeys() {
     CHECK(std::filesystem::file_size("vram_000.png") > 100);
 }
 
+/// Reads from a disc by its interrupts, while an audio track is read for the
+/// loudspeakers and the pads and the display go on.
+class DiscGame final : public PlaystationEnvironment {
+    public:
+    int         sectors = 0;
+    int         reports = 0;
+    std::string failure;
+
+    protected:
+    static constexpr p_word kDrive = 0x1F801800;
+
+    void send(std::initializer_list<p_byte> command) {
+        answered_ = 0;
+        memory().writeByte(kDrive, 0);
+        for (const p_byte *byte = command.begin() + 1; byte != command.end(); ++byte)
+            memory().writeByte(kDrive + 2, *byte);
+        memory().writeByte(kDrive + 1, *command.begin());
+    }
+    bool wait(unsigned interrupt) {
+        for (int i = 0; i < 300 && answered_ != interrupt && failure.empty(); ++i)
+            waitForInterrupt();
+        if (answered_ != interrupt)
+            failure = failure.empty() ? "no answer" : failure;
+        return failure.empty();
+    }
+    void onInterrupt(Interrupt source) override {
+        if (source != Interrupt::CDROM)
+            return;
+        memory().writeByte(kDrive, 1);
+        const unsigned interrupt = memory().readByte(kDrive + 3) & 7;
+        if (interrupt == 5)
+            failure = "error";
+        if (interrupt == 1 && reading_) {
+            memory().writeByte(kDrive, 0);
+            memory().writeByte(kDrive + 3, 0x80);
+            const p_word at = static_cast<p_word>(sectors++) * 2048;
+            memory().writeWord(0x1F8010B0, 0x00100000 + at);
+            memory().writeWord(0x1F8010B4, 512);
+            memory().writeWord(0x1F8010B8, 0x11000000);
+            while ((memory().readWord(0x1F8010B8) & 0x01000000) != 0) {
+            }
+            for (p_word i = 0; at + i < 5000 && i < 2048; ++i)
+                if (memory().readByte(0x80100000 + at + i) != TestDisc::numberAt(at + i))
+                    failure = "wrong data";
+            memory().writeByte(kDrive, 1);
+        } else if (interrupt == 1) {
+            ++reports;
+        }
+        answered_ = interrupt;
+        memory().writeByte(kDrive + 3, 7);
+    }
+    void run() override {
+        const auto image = disc();
+        if (image->readFile("NUMBERS.BIN")->size() != 5000)
+            failure = "no file";
+        memory().writeWord(0x1F801074, 0x5);
+        memory().writeWord(0x1F8010F0, 0x8000);
+        memory().writeByte(kDrive, 1);
+        memory().writeByte(kDrive + 2, 0x1F);
+        send({0x0E, 0x80});
+        if (!wait(3))
+            return;
+        send({0x02, 0x00, 0x02, 0x25});
+        if (!wait(3))
+            return;
+        reading_ = true;
+        send({0x06});
+        while (sectors < 3 && wait(1))
+            answered_ = 0;
+        reading_ = false;
+        send({0x09});
+        if (!wait(2))
+            return;
+        memory().writeHalf(0x1F801D80, 0x0100); // hardly to be heard
+        memory().writeHalf(0x1F801DB0, 0x0100);
+        memory().writeHalf(0x1F801DAA, 0xC001);
+        send({0x0E, 0x04});
+        if (!wait(3))
+            return;
+        send({0x03, 0x03});
+        while (reports < 5 && failure.empty())
+            waitForInterrupt();
+    }
+
+    private:
+    std::atomic<unsigned> answered_{0};
+    std::atomic<bool>     reading_{false};
+};
+
+void discGame() {
+    const auto folder = TestDisc::temporaryFolder();
+    DiscGame   game;
+    CHECK(!game.loadDisc((folder / "none.cue").string()));
+    CHECK(game.loadDisc(TestDisc::make(folder)));
+    std::filesystem::remove_all(folder);
+    game.boot();
+    if (!game.failure.empty())
+        std::cerr << game.failure << '\n';
+    CHECK(game.failure.empty());
+    CHECK(game.sectors >= 3);
+    CHECK(game.reports >= 5);
+}
+
 } // namespace
 
 int main() {
     const Watchdog watchdog;
+    discGame();
     frameRate();
     Stopped{}.boot();
     {

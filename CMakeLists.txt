@@ -235,6 +235,12 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     playstation_environment_test(recompiled)
     playstation_environment_test(controllers)
     playstation_environment_test(spu)
+    playstation_environment_test(cdrom)
+
+    # Writes the tests' disc to a file, to give the same one to Beetle PSX.
+    add_executable(playstation_environment_test_disc tests/programs/test_disc.cpp)
+    target_include_directories(playstation_environment_test_disc PRIVATE tests)
+    target_link_libraries(playstation_environment_test_disc PRIVATE PlaystationEnvironment)
 
     # Runs a PS1 program through the test interpreter; see tools/beetle/compare.py.
     add_executable(playstation_environment_run_program tests/programs/run_program.cpp)
@@ -266,6 +272,18 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
                 endforeach()
             endif()
         endforeach()
+        # A disc, which Beetle's BIOS takes some seconds to start.
+        set(PLAYSTATION_ENVIRONMENT_DISC "${PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS}/cdxa.cue")
+        if(EXISTS ${PLAYSTATION_ENVIRONMENT_DISC})
+            set(compare_disc ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/beetle/compare.py
+                --beetle ${PLAYSTATION_ENVIRONMENT_BEETLE_RUN}
+                --ours $<TARGET_FILE:playstation_environment_run_program> ${PLAYSTATION_ENVIRONMENT_DISC})
+            add_test(NAME playstation_environment_program_cdxa COMMAND ${compare_disc} --frame 700)
+            add_test(NAME playstation_environment_sound_cdxa
+                COMMAND ${compare_disc} --frame 900 --pad cross --sound --seconds 1.6)
+            set_tests_properties(playstation_environment_program_cdxa playstation_environment_sound_cdxa
+                PROPERTIES TIMEOUT 120)
+        endif()
     endif()
 
     # Opens a real window: run it by hand to check presenting, filters and

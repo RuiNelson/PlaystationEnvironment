@@ -3,11 +3,14 @@
 //
 //   playstation_environment_window_demo [--vsync 0-3] [--filter nearest|bilinear|hybrid|metalfx]
 //       [--integer] [--fullscreen] [--turbo N] [--frames N] [--capture] [--hires] [--pal]
+//       [--disc FILE.cue [--track N]]
 //   playstation_environment_window_demo --config-controls
 //
 // Player 1 moves the ball (keys: arrows; the pad's left stick in analog mode), Cross
 // and Square try the motors, Circle and Triangle play a note with an echo. B, or the
 // gamepad's guide button, is Analog.
+//
+// --disc plays an audio track of a disc image, the second unless told otherwise.
 //
 // Ctrl+F fullscreen, Ctrl+Q quit, Ctrl+R restart, Ctrl+P picture, Ctrl+S VRAM.
 
@@ -34,6 +37,7 @@ class WindowDemo final : public PlaystationEnvironment {
     bool          capture = false;
     bool          hires   = false;
     bool          pal     = false;
+    unsigned      track   = 0; ///< of the disc, to play
 
     protected:
     static constexpr p_word kGP0  = 0x1F801810;
@@ -54,6 +58,8 @@ class WindowDemo final : public PlaystationEnvironment {
         bus.writeWord(kGP0, 0x000002C0);
         bus.writeWord(kGP0, 0x00400040);
         setUpSound();
+        if (track != 0)
+            playTrack();
         const auto texel = [](int x, int y) -> p_word {
             if ((x - 32) * (x - 32) + (y - 32) * (y - 32) > 1000)
                 return 0;
@@ -87,6 +93,17 @@ class WindowDemo final : public PlaystationEnvironment {
     }
 
     static constexpr p_word kSPU = 0x1F801C00;
+
+    void playTrack() {
+        constexpr p_word kDrive = 0x1F801800;
+        auto            &bus    = memory();
+        bus.writeHalf(kSPU + 0x1B0, 0x3FFF);
+        bus.writeHalf(kSPU + 0x1B2, 0x3FFF);
+        bus.writeHalf(kSPU + 0x1AA, static_cast<p_half>(bus.readHalf(kSPU + 0x1AA) | 1));
+        bus.writeByte(kDrive, 0);
+        bus.writeByte(kDrive + 2, toBCD(track));
+        bus.writeByte(kDrive + 1, 0x03);
+    }
 
     void setUpSound() {
         auto      &bus = memory();
@@ -222,6 +239,8 @@ int main(int argc, char **argv) {
     bool                   integer    = false;
     bool                   fullscreen = false, capture = false, hires = false, pal = false;
     std::uint64_t          frames     = 0;
+    std::string            disc;
+    unsigned               track = 2;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
         const char            *value  = i + 1 < argc ? argv[i + 1] : "0";
@@ -244,6 +263,10 @@ int main(int argc, char **argv) {
             capture = true;
         else if (option == "--hires")
             hires = true;
+        else if (option == "--disc")
+            disc = value, ++i;
+        else if (option == "--track")
+            track = static_cast<unsigned>(std::atoi(value)), ++i;
         else if (option == "--pal")
             pal = true;
         else if (option == "--config-controls")
@@ -258,6 +281,11 @@ int main(int argc, char **argv) {
     demo.capture = capture;
     demo.hires   = hires;
     demo.pal     = pal;
+    if (!disc.empty()) {
+        if (!demo.loadDisc(disc))
+            return 1;
+        demo.track = track;
+    }
     demo.setVideoStandard(pal ? VideoStandard::PAL : VideoStandard::NTSC);
     demo.setWindowTitle("PlaystationEnvironment window demo");
     demo.setTurboMultiplier(static_cast<std::uint32_t>(turbo));

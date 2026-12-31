@@ -1,6 +1,6 @@
 // Runs a PS1 program on the library through the test interpreter.
 //
-//   run_program PROGRAM.exe [--frames N] [--picture FILE.png] [--find FILE.rgb] [--delay CYCLES]
+//   run_program PROGRAM.exe|DISC.cue [--disc DISC.cue] [--frames N] [--picture FILE.png] [--find FILE.rgb] [--delay CYCLES]
 //       [--analog] [--pad BUTTON+BUTTON[:LX,LY,RX,RY]] [--sound FILE.wav]
 //
 // Prints what the program wrote to its console. --find looks for a picture of
@@ -80,7 +80,7 @@ struct Wanted {
 } // namespace
 
 int main(int argc, char **argv) {
-    std::string   program, output, find, sound, held = "none";
+    std::string   program, output, find, sound, disc, held = "none";
     bool          analog = false;
     std::uint64_t frames = 120, delay = 0;
     for (int i = 1; i < argc; ++i) {
@@ -94,6 +94,8 @@ int main(int argc, char **argv) {
             held = value, ++i;
         else if (option == "--sound")
             sound = value, ++i;
+        else if (option == "--disc")
+            disc = value, ++i;
         else if (option == "--delay")
             delay = std::strtoull(value, nullptr, 10), ++i;
         else if (option == "--picture")
@@ -109,6 +111,13 @@ int main(int argc, char **argv) {
         console.spu().setOutput([&heard](std::span<const StereoSample> samples) {
             heard.insert(heard.end(), samples.begin(), samples.end());
         });
+    const bool fromDisc = program.ends_with(".cue") || program.ends_with(".bin") || program.ends_with(".iso");
+    if (fromDisc)
+        disc = program;
+    if (!disc.empty() && !console.loadDisc(disc)) {
+        Logger::flush();
+        return 2;
+    }
     plugIn(console, analog);
     console.powerCycle(); // so that they were there from the start
     hold(console, held.substr(0, held.find(':')), held.find(':') == std::string::npos ? "" : held.substr(held.find(':') + 1));
@@ -116,7 +125,7 @@ int main(int argc, char **argv) {
         const auto guard = console.scheduler().lock();
         console.scheduler().advance(delay);
     }
-    if (program.empty() || !console.load(program)) {
+    if (program.empty() || !(fromDisc ? console.loadFromDisc() : console.load(program))) {
         Logger::flush();
         std::fprintf(stderr, "cannot load %s\n", program.c_str());
         return 2;

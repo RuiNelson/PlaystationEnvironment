@@ -7,20 +7,21 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Stages 1 to 5 are done.** The library opens a window and draws, plays sound, has
+**Stages 1 to 6 are done.** The library opens a window and draws, plays sound, has
 the GTE, takes input from keyboards and gamepads as digital pads or DualShocks,
-and runs real PS1 programs through a test interpreter: six PSn00bSDK examples give
-the same picture as Beetle PSX in every pixel, and the one with sound the same
-sound in every sample. All tests pass in the shared and static variants and under
-the address and thread sanitizers. Only this Mac has been tried, not Linux or
-Windows, and no real gamepad: the tests use virtual ones.
+reads discs, and runs real PS1 programs through a test interpreter: seven PSn00bSDK
+examples, one of them started from a disc, give the same picture as Beetle PSX in
+every pixel, and the two with sound the same sound in every sample. All tests pass
+in the shared and static variants and under the address and thread sanitizers. Only
+this Mac has been tried, not Linux or Windows, no real gamepad (the tests use
+virtual ones), and no game: the discs are made up.
 
 - [x] 1. Base, and the Beetle PSX tool
 - [x] 2. GPU
 - [x] 3. GTE, CPU state and BIOS core
 - [x] 4. Pads
 - [x] 5. SPU
-- [ ] 6. CD-ROM
+- [x] 6. CD-ROM
 - [ ] 7. MDEC
 - [ ] 8. Memory cards
 - [ ] 9. Remote access and Python client
@@ -28,22 +29,26 @@ Windows, and no real gamepad: the tests use virtual ones.
 
 ### Where to resume
 
-Stage 6, the CD-ROM. What the earlier stages left for it:
+Stage 7, the MDEC. What the earlier stages left for it:
 
-- `DMA::setDevice()` connects its channel, `Interrupt::CDROM` is ready, and
-  `Scheduler::Event` needs entries for its answers and sectors.
-- `SPU::setDiscInput()` asks for a sample of the disc's sound 44100 times a second.
-  Its volume, capture buffers and way into the reverb are done.
-- The kernel's file and disc functions are to be added to `Bios`.
-- `cdrom/cdxa` is the example to run. It needs a disc image, which PSn00bSDK's
-  `mkpsxiso` makes, and `beetle_run` takes a `.cue`.
+- `DMA::setDevice()` connects its two channels. A device can keep one waiting with
+  `dmaReady()` and let it go on with `DMA::resume()`, which nothing uses yet.
+- `Scheduler::Event` needs an entry if decoding is to take time.
+- `mdec/mdecimage` is the example to run. `generate_gpu.py` and `generate_spu.py`
+  show how to compare random data with Beetle; `image`-like results fit in
+  `record.py`.
 
 Known limits of what is there:
 
 - The GPU never reports being busy drawing, and the texture cache is not
   modelled.
-- Kernel functions for files and the disc drive come with stage 6, and for memory
-  cards with stage 8. Until then they are logged by name and return 0.
+- Kernel functions for memory cards come with stage 8. Until then they are logged
+  by name and return 0.
+- The disc drive accepts any disc, never makes a read error, and knows only one
+  session. LibCrypt data (SBI files), Video CD commands and playing XA from memory
+  are not there. Seek times are rough guesses: psx-spx has none.
+- Pausing during a seek works, where a console sometimes refuses.
+- `CDROM::setFastLoading()` shortens reading and seeking, never sound.
 - The SPU works in batches, so its interrupt can come up to 0.7 ms late. The
   registers are exact whenever they are read.
 - The expansion port's sound input is not there: nothing can be plugged in.
@@ -107,7 +112,9 @@ and builds unmodified on this Mac in a few seconds:
 `beginner/hello`, `graphics/gte`, `graphics/balls`, `demos/n00bdemo`, `io/pads` and
 `sound/vagsample` give Beetle's picture exactly, and the last one its sound too.
 `system/timer` shows
-counter values, which are close but not the same; `mdec/mdecimage` needs stage 7, and `cdrom/cdxa` stage 6 and a disc image.
+counter values, which are close but not the same; `mdec/mdecimage` needs stage 7.
+`cdrom/cdxa` gives Beetle's picture and sound, from a disc that
+`build_examples.sh` makes for it, and `cdrom/cdbrowse` lists the tests' disc.
 
 **Hardware details that Beetle settled** are in the comments of
 `tests/vectors/*.regs`. The less obvious ones:
@@ -145,7 +152,10 @@ Where Beetle and psx-spx disagree, the library follows psx-spx:
 - SPU: a pitch is capped at 4000h, not 3FFFh; a falling volume stops at zero instead
   of passing it for one sample; ADPCM shifts 13-15 count as 9; the interrupt needs
   the SPU turned on; single bytes can be read at odd addresses and not written; and
-  the status shows transfer requests and the busy flag.
+  the status shows transfer requests and the busy flag;
+- disc drive: with the filter on, real-time sound that is not played is left out;
+  command 1Fh does not exist; Forward and Backward fail unless it is playing; and
+  XA-ADPCM rounds once for each sample, not for each of the filter's two terms.
 
 `sound/vagsample` needs that last one: it waits for the busy flag between two
 uploads. On Beetle, which never sets it, the second starts inside the first and the

@@ -97,6 +97,14 @@ void Bios::reset() {
     padBuffer_.fill(0);
     padWordAt_ = 0;
     autoAcknowledge_.fill(false);
+    files_.fill({});
+    fileError_ = 0;
+    directory_.clear();
+    search_.clear();
+    searchAt_ = 0;
+    discWork_.reset();
+    discError_.fill(0);
+    reportedNames_.clear();
 
     for (unsigned i = 0; i < 0xC0; ++i)
         memory_.writeWord(kTableA + 4 * i, kEntries + 4 * i);
@@ -218,9 +226,29 @@ Bios::Flow Bios::callA(unsigned number) {
     const p_word a0 = argument(0), a1 = argument(1), a2 = argument(2);
     switch (number) {
         // The first ones are in table B too.
-        case 0x03:
-            if (a0 != 1)
+        case 0x00: give(openFile(a0)); break;
+        case 0x01: give(seekFile(a0, a1, a2)); break;
+        case 0x02:
+            if (a0 < 2)
                 return unknown(0xA0, number);
+            give(readFile(a0, a1, a2));
+            break;
+        case 0x04: give(closeFile(a0)); break;
+        case 0x05:
+            if (a0 < 2)
+                return unknown(0xA0, number);
+            give(failFile(0x16));
+            break;
+        case 0x08: // one byte is never a whole sector
+            if (a0 < 2)
+                return unknown(0xA0, number);
+            give(readFile(a0, 0, 1));
+            break;
+        case 0x03:
+            if (a0 != 1) { // nothing can be written to a disc
+                give(file(a0) ? 0 : failFile(0x09));
+                break;
+            }
             for (p_word i = 0; i < a2; ++i)
                 write(static_cast<char>(memory_.readByte(a1 + i)));
             give(a2);
@@ -229,8 +257,10 @@ Bios::Flow Bios::callA(unsigned number) {
         case 0x3A: environment_.exitProgram(static_cast<int>(a0));
         case 0x07: give(a0 < 2 ? 1 : 0); break;
         case 0x09:
-            if (a1 != 1)
-                return unknown(0xA0, number);
+            if (a1 != 1) {
+                give(file(a1) ? 0 : failFile(0x09));
+                break;
+            }
             write(static_cast<char>(a0));
             give(1);
             break;
@@ -369,24 +399,13 @@ Bios::Flow Bios::callA(unsigned number) {
 
         case 0x40: systemError("unresolved exception"); break;
         case 0xA1: systemError("SystemError called"); break;
-        case 0x43: { // Exec: a program that Load put in RAM, from its header without the first 10h bytes
-            const p_word entry = memory_.readWord(a0), globals = memory_.readWord(a0 + 0x04);
-            const p_word bss = memory_.readWord(a0 + 0x18), size = memory_.readWord(a0 + 0x1C);
-            const p_word stack = memory_.readWord(a0 + 0x20);
-            const p_word p1 = a1, p2 = a2;
-            const auto   saved = cpu_.r;
-            if (size != 0)
-                fill(bss, 0, size);
-            cpu_.r[CpuState::GP] = globals;
-            if (stack != 0) {
-                cpu_.r[CpuState::SP] = stack + memory_.readWord(a0 + 0x24);
-                cpu_.r[CpuState::FP] = cpu_.r[CpuState::SP];
-            }
-            callProgram(entry, p1, p2);
-            cpu_.r = saved;
+        case 0x41: give(loadProgram(a0, a1, false) ? 1 : 0); break;
+        case 0x42: give(loadProgram(a0, a1, true) ? 1 : 0); break;
+        case 0x43:
+            execute(a0, a1, a2);
             give(1);
             break;
-        }
+        case 0x51: loadAndExecute(a0, a1, a2); break;
         case 0x44: environment_.flushCache(); break;
 
         case 0x46: { // GPU_dw
@@ -450,6 +469,25 @@ Bios::Flow Bios::callA(unsigned number) {
         case 0x70:
         case 0x71:
         case 0x72: give(0); break;
+
+        case 0x78:
+        case 0x7C:
+        case 0x7E:
+        case 0x81:
+        case 0x94:
+        case 0xA4:
+        case 0xA5:
+        case 0xA6: give(discFunction(number, a0, a1, a2)); break;
+        // The drive's handlers are always there (runHandlers()).
+        case 0x90:
+        case 0x91:
+        case 0x92:
+        case 0x93:
+        case 0x95:
+        case 0x96:
+        case 0x9E:
+        case 0xA2:
+        case 0xA3: give(0); break;
 
         case 0x9C: break; // SetConf: the blocks stay as they are
         case 0x9D:
@@ -566,6 +604,19 @@ Bios::Flow Bios::callB(unsigned number) {
             break;
         case 0x19: hook_ = a0; break;
         case 0x20: undeliverEvent(a0, a1); break;
+        case 0x40:
+            if (const auto path = discPath(text(a0))) {
+                directory_ = *path;
+                give(1);
+            } else {
+                failFile(0x13);
+                give(0);
+            }
+            break;
+        case 0x42: give(firstFile(a0, a1)); break;
+        case 0x43: give(nextFile(a0)); break;
+        case 0x54: give(fileError_); break;
+        case 0x55: give(file(a0) ? file(a0)->error : 0xFFFFFFFF); break;
         case 0x56: give(kTableC); break;
         case 0x57: give(kTableB); break;
         case 0x5B:
@@ -826,7 +877,10 @@ void Bios::runHandlers() {
             }
             element = next;
         }
-        if (priority == 1) {
+        if (priority == 0) {
+            if ((pending() & interruptBit(Interrupt::CDROM)) != 0)
+                stepDiscWork();
+        } else if (priority == 1) {
             if ((pending() & interruptBit(Interrupt::VBlank)) != 0)
                 timerInterrupt(3);
             for (const unsigned timer : {2u, 1u, 0u})

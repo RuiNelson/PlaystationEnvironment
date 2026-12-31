@@ -1,6 +1,7 @@
 #pragma once
 
 #include "support/HeadlessConsole.hpp"
+#include "support/TestDisc.hpp"
 #include "system/gte/GTE.hpp"
 
 #include <algorithm>
@@ -100,6 +101,87 @@ class SoundTransfer {
     SystemMemory  &memory_;
     const Advance &advance_;
 };
+
+/// Talks to the disc drive as tools/beetle/player/player.c does.
+template <typename Advance>
+class DriveTalk {
+    public:
+    DriveTalk(SystemMemory &memory, const Advance &advance) : memory_(memory), advance_(advance) {
+    }
+    void command(const std::string &hex) {
+        while ((memory_.readByte(kBank) & 0x80) != 0)
+            advance_(40);
+        memory_.writeByte(kBank, 1);
+        memory_.writeByte(kBank + 2, 0x1F);
+        memory_.writeByte(kBank, 0);
+        for (std::size_t i = 2; i + 1 < hex.size(); i += 2)
+            memory_.writeByte(kBank + 2, byte(hex, i));
+        memory_.writeByte(kBank + 1, byte(hex, 0));
+    }
+    /// "INTERRUPT:BYTES", or "-" when none comes for some seconds.
+    std::string answer() {
+        memory_.writeByte(kBank, 1);
+        int patience = 1'000'000;
+        while ((memory_.readByte(kBank + 3) & 7) == 0 && --patience != 0)
+            advance_(200);
+        if (patience == 0)
+            return "-";
+        std::string text = std::to_string(memory_.readByte(kBank + 3) & 7) + ':';
+        for (int i = 0; i < 16 && (memory_.readByte(kBank) & 0x20) != 0; ++i) {
+            char digits[3];
+            std::snprintf(digits, sizeof digits, "%02X", memory_.readByte(kBank + 1));
+            text += digits;
+        }
+        memory_.writeByte(kBank + 3, 7);
+        return text;
+    }
+    /// @p count sectors from @p time on.
+    std::vector<p_half> read(const std::string &mode, const std::string &time, p_word count) {
+        constexpr p_word    kBuffer = 0x100000;
+        const p_word        words   = (std::stoul(mode, nullptr, 16) & 0x20) != 0 ? 0x249 : 0x200;
+        std::vector<p_half> halves;
+        memory_.writeWord(0x1F8010F0, memory_.readWord(0x1F8010F0) | 0x8000);
+        for (const std::string &each : {"0E" + mode, "02" + time, std::string("06")}) {
+            command(each);
+            answer();
+        }
+        for (p_word i = 0; i < count && answer()[0] == '1'; ++i) {
+            memory_.writeByte(kBank, 0);
+            memory_.writeByte(kBank + 3, 0);
+            memory_.writeByte(kBank + 3, 0x80);
+            while ((memory_.readByte(kBank) & 0x40) == 0)
+                advance_(40);
+            memory_.writeWord(0x1F8010B0, kBuffer);
+            memory_.writeWord(0x1F8010B4, words);
+            memory_.writeWord(0x1F8010B8, 0x11000000);
+            while ((memory_.readWord(0x1F8010B8) & 0x01000000) != 0)
+                advance_(40);
+            for (p_word at = 0; at < words * 4; at += 2)
+                halves.push_back(memory_.readHalf(kBuffer + at));
+        }
+        command("09");
+        for (std::string last = answer(); last[0] != '2' && last != "-";)
+            last = answer();
+        return halves;
+    }
+
+    private:
+    static constexpr p_word kBank = 0x1F801800;
+
+    static p_byte byte(const std::string &hex, std::size_t at) {
+        return static_cast<p_byte>(std::stoul(hex.substr(at, 2), nullptr, 16));
+    }
+    SystemMemory  &memory_;
+    const Advance &advance_;
+};
+
+/// Starts the console again with the tests' disc in the drive.
+inline void insertTestDisc(HeadlessConsole &console) {
+    const auto folder = TestDisc::temporaryFolder();
+    console.loadDisc(TestDisc::make(folder));
+    std::filesystem::remove_all(folder); // it is open
+    console.powerCycle();
+}
 
 /// The register states tools/beetle/player/player.c makes up for a GTE command,
 /// and its hash of the results. What came out is appended to @p all if given.
@@ -216,7 +298,7 @@ std::string talkToPad(PlaystationEnvironment &console, p_word port, const std::s
  * compares every read with what Beetle PSX gave. Returns how many differ. With
  * IMAGE_DUMP_DIR set in the environment, images and sound are written there.
  */
-inline int replayRegisterScript(PlaystationEnvironment &console, const std::string &path) {
+inline int replayRegisterScript(HeadlessConsole &console, const std::string &path) {
     // About what the player on the PS1 side spends on an operation.
     constexpr Scheduler::Cycles kOperation = 40;
     const auto                  advance    = [&console](Scheduler::Cycles cycles) {
@@ -236,6 +318,7 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
     Recording recording;
     console.spu().setOutput([&recording](std::span<const StereoSample> samples) { recording.add(samples); });
     SoundTransfer sound(memory, advance);
+    DriveTalk     drive(memory, advance);
 
     int         failures = 0;
     int         number   = 0;
@@ -304,13 +387,41 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
             memory.writeHalf(0x1F801DAA, 0xC000);
             continue;
         }
-        if (name == "sread" || name == "listen") {
+        if (name == "disc") {
+            insertTestDisc(console);
+            continue;
+        }
+        if (name == "cd") {
+            std::string bytes, word, expected, answers;
+            int         count = 1;
+            text >> std::dec >> bytes >> word;
+            if (word != "=") {
+                count = std::stoi(word);
+                text >> word;
+            }
+            std::getline(text >> std::ws, expected);
+            expected.erase(expected.find_last_not_of(" \r") + 1);
+            drive.command(bytes);
+            for (int i = 0; i < count; ++i)
+                answers += (i == 0 ? "" : " ") + drive.answer();
+            if (answers != expected) {
+                std::fprintf(stderr, "%s:%d: command %s answers %s, Beetle's %s\n", path.c_str(), number, bytes.c_str(),
+                             answers.c_str(), expected.c_str());
+                ++failures;
+            }
+            continue;
+        }
+        if (name == "sread" || name == "listen" || name == "cdread") {
             p_word      from = 0, count = 0, expected = 0;
-            std::string equals;
+            std::string equals, mode, time;
             if (name == "sread")
                 text >> from;
+            else if (name == "cdread")
+                text >> mode >> time;
             text >> count >> equals >> expected;
-            const std::vector<p_half> halves = name == "sread" ? sound.read(from, count) : recording.first(count);
+            const std::vector<p_half> halves = name == "sread"    ? sound.read(from, count)
+                                               : name == "cdread" ? drive.read(mode, time, count)
+                                                                  : recording.first(count);
             if (const char *folder = std::getenv("IMAGE_DUMP_DIR")) {
                 const auto    slash = path.rfind('/') + 1;
                 std::ofstream out(std::string(folder) + '/' + path.substr(slash, path.rfind('.') - slash) + '-' +
@@ -319,7 +430,7 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
             }
             if (!text || crc32Of(halves) != expected) {
                 std::fprintf(stderr, "%s:%d: the sound%s differs from Beetle's\n", path.c_str(), number,
-                             name == "sread" ? " RAM" : "");
+                             name == "sread" ? " RAM" : name == "cdread" ? " or data from the disc" : "");
                 ++failures;
             }
             continue;

@@ -1,0 +1,18 @@
+# Audio tracks, from their first sample on.
+disc
+cd 0A 2 = 3:02 2:02
+w16 1F801DAA 0000
+w16 1F801DAC 0004
+w16 1F801D80 3FFF
+w16 1F801D82 3FFF
+w16 1F801D84 0000
+w16 1F801D86 0000
+w16 1F801DB0 7FFF
+w16 1F801DB2 7FFF
+wait 1000
+w16 1F801DAA C001
+# Track 2 begins with two seconds of silence, which this leaves out
+cd 0E00 = 3:02
+cd 0302 = 3:02
+wait 3000000
+listen 6000 = 9737BFA7

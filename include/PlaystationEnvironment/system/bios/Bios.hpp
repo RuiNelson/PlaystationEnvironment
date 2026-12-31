@@ -1,12 +1,15 @@
 #pragma once
 
 #include "data_types.hpp"
+#include "system/cdrom/DiscImage.hpp"
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 class RecompiledEnvironment;
 struct CpuState;
@@ -24,8 +27,8 @@ class SystemMemory;
  * jump tables, which can be patched, the table of tables at 100h, and the
  * event, thread and exception blocks it leads to.
  *
- * Functions that are not there are logged once by name and return 0. Files, the
- * disc drive and memory cards are among them for now.
+ * Functions that are not there are logged once by name and return 0. Memory cards
+ * are among them for now.
  */
 class Bios {
     public:
@@ -131,6 +134,47 @@ class Bios {
 
     p_word initTimer(unsigned timer, p_word reload, p_word flags);
 
+    // Files, programs and the disc drive
+    struct OpenFile {
+        bool   used     = false;
+        int    sector   = 0;
+        p_word size     = 0;
+        p_word position = 0;
+        p_word error    = 0;
+    };
+    /// Commands for the drive, one after the other.
+    struct DiscWork {
+        std::vector<std::vector<p_byte>> commands;
+        std::size_t                      at          = 0;
+        p_word                           destination = 0; ///< of the sectors read
+        p_word                           sectors     = 0; ///< still to come
+        p_word                           words       = 0; ///< in each
+        p_word                           statusTo    = 0; ///< where Nop's answer goes; 0 for nowhere
+        bool                             waitedFor   = false; ///< or else it ends with an event
+        bool                             over        = false;
+        bool                             failed      = false;
+    };
+    std::string                text(p_word address) const;
+    p_word                     writeText(p_word to, std::string_view from);
+    std::optional<std::string> discPath(const std::string &name) const;
+    void                       sendToDrive(const std::vector<p_byte> &command);
+    bool                       startDiscWork(DiscWork work);
+    void                       stepDiscWork();
+    bool                       doDiscWork(DiscWork work);
+    bool                       readSectors(int sector, p_word count, p_word destination);
+    p_word                     discFunction(unsigned number, p_word a0, p_word a1, p_word a2);
+    OpenFile                  *file(p_word handle);
+    p_word                     failFile(p_word error);
+    p_word                     openFile(p_word name);
+    p_word                     readFile(p_word handle, p_word to, p_word length);
+    p_word                     seekFile(p_word handle, p_word offset, p_word from);
+    p_word                     closeFile(p_word handle);
+    p_word                     firstFile(p_word name, p_word entry);
+    p_word                     nextFile(p_word entry);
+    bool                       loadProgram(p_word name, p_word header, bool body);
+    void                       execute(p_word header, p_word a0, p_word a1);
+    void                       loadAndExecute(p_word name, p_word stack, p_word offset);
+
     // Pads
     void   initPads(p_word first, p_word firstSize, p_word second, p_word secondSize);
     void   readPads();
@@ -155,4 +199,14 @@ class Bios {
     std::array<p_word, 2> padBuffer_{};
     p_word                padWordAt_ = 0; ///< PAD_init2's address for the buttons; 0 for none
     std::array<bool, 11>  autoAcknowledge_{};
+
+    std::array<OpenFile, 16>     files_{};
+    p_word                       fileError_ = 0;
+    std::string                  directory_; ///< on the disc
+    std::vector<DiscImage::File> search_;    ///< firstfile's directory
+    std::string                  searchName_;
+    std::size_t                  searchAt_ = 0;
+    std::optional<DiscWork>      discWork_;
+    std::array<p_byte, 2>        discError_{};
+    std::set<std::string>        reportedNames_;
 };

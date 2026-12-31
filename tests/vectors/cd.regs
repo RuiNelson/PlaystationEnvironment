@@ -1,0 +1,65 @@
+# The disc drive's commands, on the tests' disc (tests/support/TestDisc.hpp).
+disc
+cd 01 = 3:02
+cd 0A 2 = 3:02 2:02
+cd 01 = 3:02
+cd 0F = 3:0220000000
+
+# What is on the disc
+cd 1A 2 = 3:02 2:0200200053434541
+cd 13 = 3:020103
+cd 1400 = 3:020020
+cd 1401 = 3:020002
+cd 1402 = 3:020014
+cd 1403 = 3:020018
+
+# Settings
+cd 0E80 = 3:02
+cd 0D0507 = 3:02
+cd 0F = 3:0280000507
+cd 0B = 3:02
+cd 0C = 3:02
+
+# Mistakes: a track there is not, numbers that are not BCD, too many or too few
+# parameters, and commands there are not (1Fh is one, but Beetle has a Video CD drive)
+cd 1404 = 5:0310
+cd 140A = 5:0310
+cd 02000260 = 3:02
+cd 02006000 = 5:0310
+cd 02000A00 = 5:0310
+cd 020002 = 5:0320
+cd 0E = 5:0320
+cd 0102 = 5:0320
+cd 00 = 5:0340
+cd 17 = 5:0340
+cd 50 = 5:0340
+cd 07 = 5:0320
+cd 1999 = 5:0310
+
+# Test
+cd 1904 = 3:02
+cd 1920 = 3:970110C2
+cd 1922 = 3:666F7220552F43
+cd 1924 = 3:4358443235343551
+cd 1925 = 3:4358443138313551
+
+# No sector has been read, or it is forgotten
+cd 02000300 = 3:02
+cd 16 2 = 3:02 2:02
+cd 10 = 5:0380
+
+# Data: seeking and knowing where
+cd 02000400 = 3:02
+cd 15 2 = 3:02 2:02
+cd 10 = 3:0004000201064800
+cd 09 2 = 3:02 2:02
+cd 01 = 3:02
+
+# Pause and Stop twice
+cd 09 2 = 3:02 2:02
+cd 08 2 = 3:02 2:00
+cd 01 = 3:00
+cd 08 2 = 3:00 2:00
+cd 01 = 3:00
+cd 0A 2 = 3:00 2:02
+cd 01 = 3:02

@@ -77,6 +77,9 @@ class RecompiledEnvironment : public PlaystationEnvironment {
     /// Loads a PS-X EXE and sets the registers the BIOS would start it with.
     /// False when it cannot be loaded.
     bool start(const std::string &path);
+    /// The same for the program that the disc in the drive starts with, which its
+    /// SYSTEM.CNF names, or else PSX.EXE.
+    bool startDisc();
 
     /// Records the function being entered, for reports. Cheap.
     void traceEnter(p_word address) {
@@ -100,6 +103,7 @@ class RecompiledEnvironment : public PlaystationEnvironment {
     struct ProgramExit {};
     [[noreturn]] void exitProgram(int code);
     void              flushCache();
+    bool              begin(const std::optional<Executable> &program, p_word stack);
 
     CpuState cpu_;
     Overlays overlays_;

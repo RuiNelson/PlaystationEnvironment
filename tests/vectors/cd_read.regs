@@ -1,0 +1,17 @@
+# Reading from the tests' disc.
+disc
+cd 0A 2 = 3:02 2:02
+# Data only, at both speeds
+cdread 00 000200 3 = CAFEC33F
+cdread 80 000225 4 = 6B567738
+cdread 80 000216 2 = 85924633
+# Whole sectors, but for the sync bytes
+cdread A0 000200 3 = B7216738
+cdread 20 000258 1 = 8D34B4C9
+# Sound sectors come as data unless they are to be played
+cdread A0 000240 8 = F3E67086
+# With the filter on, Beetle still delivers real-time sound. By psx-spx it is left out:
+# tests/cdrom_test.cpp.
+# Played instead of delivered: again only the data
+cdread E0 000240 3 = F3AE4B9B
+cdread C0 000400 2 = D1028BC2

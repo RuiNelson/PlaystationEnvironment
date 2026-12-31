@@ -18,6 +18,7 @@ PlaystationEnvironment::PlaystationEnvironment(Display::Synchronization synchron
     : memory_(scheduler_), videoTiming_(scheduler_), timers_(scheduler_, videoTiming_, interrupts_),
       dma_(scheduler_, memory_, interrupts_), gpu_(videoTiming_, interrupts_),
       display_(scheduler_, synchronization, scaling), spu_(scheduler_, interrupts_),
+      cdrom_(scheduler_, interrupts_),
       pads_{Pad([this] { return controllers_.state(0); }), Pad([this] { return controllers_.state(1); })},
       serialPort_(scheduler_, interrupts_) {
     memory_.mapDevice(InterruptController::kBase, InterruptController::kSize, interrupts_);
@@ -27,6 +28,10 @@ PlaystationEnvironment::PlaystationEnvironment(Display::Synchronization synchron
     dma_.setDevice(DMA::Channel::GPU, &gpu_);
     memory_.mapDevice(SPU::kBase, SPU::kSize, spu_);
     dma_.setDevice(DMA::Channel::SPU, &spu_);
+    memory_.mapDevice(CDROM::kBase, CDROM::kSize, cdrom_);
+    dma_.setDevice(DMA::Channel::CDROM, &cdrom_);
+    spu_.setDiscInput([this] { return cdrom_.nextSound(); });
+    cdrom_.setSoundHook([this] { spu_.update(); });
     spu_.setOutput([this](std::span<const StereoSample> samples) { soundOutput_.play(samples, speed_); });
     memory_.mapDevice(SerialPort::kBase, SerialPort::kSize, serialPort_);
     for (unsigned port = 0; port < 2; ++port) {
@@ -165,6 +170,8 @@ void PlaystationEnvironment::resetHardware() {
     gpu_.reset(videoStandard_);
     gte_.reset();
     spu_.reset();
+    cdrom_.setRegion(videoStandard_ == VideoStandard::PAL ? 'E' : 'A');
+    cdrom_.reset();
     serialPort_.reset();
     controllers_.clearRemoteState();
     plugPads();

@@ -9,7 +9,7 @@
  * Operations at SCRIPT_BASE, four words each: code, address, value, mask.
  * OP_GP0 is followed by its `value` data words, padded to a multiple of four;
  * OP_PAD by its `value` bytes and OP_SRAM by its `value` halfwords, one to a
- * word, likewise.
+ * word, likewise. So is OP_CD, by its `value` bytes, command first.
  * Results at RESULT_BASE: DONE_MAGIC once finished, the number of result words,
  * then one word per read and two pixels a word per image.
  */
@@ -22,7 +22,7 @@ typedef unsigned int   u32;
 #define RESULT_BASE 0x80100000u
 #define DONE_MAGIC  0x454E4F44u /* "DONE" */
 
-enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE, OP_PAD, OP_SRAM, OP_SREAD, OP_NOISE };
+enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE, OP_PAD, OP_SRAM, OP_SREAD, OP_NOISE, OP_CD, OP_CDREAD };
 
 #define GP0     (*(volatile u32 *)0xBF801810u)
 #define GP1     (*(volatile u32 *)0xBF801814u)
@@ -215,6 +215,94 @@ static u32 noise_level(void) {
     return -((volatile u32 *)((u32)block | 0x20000000))[15] & 0xFFFF;
 }
 
+/* ── Disc drive ───────────────────────────────────────────────────────────
+ * One command at a time, by polling. The tests do the same:
+ * tests/support/RegisterScript.hpp. */
+
+#define CD_BANK    (*(volatile u8 *)0xBF801800u)
+#define CD_REG(n)  (*(volatile u8 *)(0xBF801800u + (n)))
+#define DMA3_MADR  (*(volatile u32 *)0xBF8010B0u)
+#define DMA3_BCR   (*(volatile u32 *)0xBF8010B4u)
+#define DMA3_CHCR  (*(volatile u32 *)0xBF8010B8u)
+
+enum { CD_ANSWER_WORDS = 6 }; /* interrupt, length, 16 bytes */
+
+/* Waits some seconds for an interrupt and takes its answer; 0 if none comes. */
+static u32 cd_answer(volatile u32 *answer) {
+    u8  bytes[16];
+    u32 i, kind = 0, patience;
+    for (i = 0; i < CD_ANSWER_WORDS; ++i)
+        answer[i] = 0;
+    for (i = 0; i < 16; ++i)
+        bytes[i] = 0;
+    CD_BANK = 1;
+    for (patience = 0x800000; patience != 0 && kind == 0; --patience)
+        kind = CD_REG(3) & 7;
+    if (kind == 0)
+        return 0;
+    kind = CD_REG(3) & 7;
+    for (i = 0; i < 16 && (CD_BANK & 0x20); ++i)
+        bytes[i] = CD_REG(1);
+    answer[0] = kind;
+    answer[1] = i;
+    for (i = 0; i < 16; ++i)
+        answer[2 + i / 4] |= (u32)bytes[i] << 8 * (i % 4);
+    CD_BANK   = 1;
+    CD_REG(3) = 7;
+    return kind;
+}
+
+static void cd_command(const volatile u32 *bytes, u32 count) {
+    u32 i;
+    while (CD_BANK & 0x80) {
+    }
+    CD_BANK = 1;
+    CD_REG(2) = 0x1F;
+    CD_BANK = 0;
+    for (i = 1; i < count; ++i)
+        CD_REG(2) = (u8)bytes[i];
+    CD_REG(1) = (u8)bytes[0];
+}
+
+/* `count` sectors from `time` on, in mode `mode`, then Pause. */
+static u32 cd_read(u32 mode, u32 time, u32 count, volatile u32 *result) {
+    const u32    words = mode & 0x20 ? 0x249 : 0x200;
+    u32          command[4], answer[CD_ANSWER_WORDS], i;
+    DPCR |= 0x00008000;
+    command[0] = 0x0E;
+    command[1] = mode;
+    cd_command(command, 2);
+    cd_answer(answer);
+    command[0] = 0x02;
+    command[1] = time >> 16;
+    command[2] = time >> 8;
+    command[3] = time;
+    cd_command(command, 4);
+    cd_answer(answer);
+    command[0] = 0x06;
+    cd_command(command, 1);
+    cd_answer(answer);
+    for (i = 0; i < count; ++i) {
+        if (cd_answer(answer) != 1)
+            break;
+        CD_BANK   = 0;
+        CD_REG(3) = 0;
+        CD_REG(3) = 0x80;
+        while (!(CD_BANK & 0x40)) {
+        }
+        DMA3_MADR = (u32)(result + i * words) & 0x1FFFFF;
+        DMA3_BCR  = words;
+        DMA3_CHCR = 0x11000000;
+        while (DMA3_CHCR & 0x01000000) {
+        }
+    }
+    command[0] = 0x09;
+    cd_command(command, 1);
+    while ((i = cd_answer(answer)) != 2 && i != 0) {
+    }
+    return count * words;
+}
+
 /* About `cycles` CPU cycles: two instructions a turn, from the I-cache. */
 static void spin(u32 cycles) {
     u32 turns = cycles / 2;
@@ -281,6 +369,13 @@ __attribute__((section(".start"), used, noreturn)) void _start(void) {
                 read_sound_ram(address, value, result + 2 + count);
                 count += value / 2;
                 continue;
+            case OP_CD:
+                cd_command(op + 4, value);
+                for (u32 i = 0; i < mask; ++i, count += CD_ANSWER_WORDS)
+                    cd_answer(result + 2 + count);
+                op += (value + 3) & ~3u;
+                continue;
+            case OP_CDREAD: count += cd_read(address, value, mask, result + 2 + count); continue;
             case OP_NOISE: read = noise_level(); break;
             default:
                 result[1] = count;

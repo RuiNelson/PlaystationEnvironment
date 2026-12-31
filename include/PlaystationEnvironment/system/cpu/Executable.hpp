@@ -3,6 +3,7 @@
 #include "data_types.hpp"
 
 #include <optional>
+#include <span>
 #include <string>
 
 class SystemMemory;
@@ -20,4 +21,6 @@ struct Executable {
     /// Copies the program at @p path into RAM and clears its BSS. Logs why and
     /// leaves RAM alone when the file cannot be read or is not a whole PS-X EXE.
     static std::optional<Executable> load(const std::string &path, SystemMemory &memory);
+    /// The same for a file that has been read already; @p name is for the log.
+    static std::optional<Executable> load(std::span<const p_byte> file, const std::string &name, SystemMemory &memory);
 };

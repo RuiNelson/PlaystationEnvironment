@@ -33,11 +33,15 @@ std::optional<Executable> Executable::load(const std::string &path, SystemMemory
         Logger::log("[exe] cannot read %s", path.c_str());
         return std::nullopt;
     }
+    return load(file, path, memory);
+}
+
+std::optional<Executable> Executable::load(std::span<const p_byte> file, const std::string &path, SystemMemory &memory) {
     if (file.size() < kHeaderSize || std::memcmp(file.data(), "PS-X EXE", 8) != 0) {
         Logger::log("[exe] %s is not a PS-X EXE", path.c_str());
         return std::nullopt;
     }
-    const auto field = [&file](std::size_t offset) {
+    const auto field = [file](std::size_t offset) {
         p_word value;
         std::memcpy(&value, file.data() + offset, sizeof value);
         return value;
@@ -61,7 +65,7 @@ std::optional<Executable> Executable::load(const std::string &path, SystemMemory
         Logger::log("[exe] %s does not fit in RAM", path.c_str());
         return std::nullopt;
     }
-    memory.writeFromBuffer(program.textAddress, std::span(file).subspan(kHeaderSize, program.textSize));
+    memory.writeFromBuffer(program.textAddress, file.subspan(kHeaderSize, program.textSize));
     for (p_word offset = 0; offset < program.bssSize; ++offset)
         memory.writeByte(program.bssAddress + offset, 0);
     return program;

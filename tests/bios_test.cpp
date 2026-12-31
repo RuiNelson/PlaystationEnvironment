@@ -2,6 +2,7 @@
 
 #include "support/Check.hpp"
 #include "support/Interpreter.hpp"
+#include "support/TestDisc.hpp"
 
 #include <initializer_list>
 #include <string>
@@ -324,7 +325,7 @@ void jumpsAndTables() {
     CHECK_EQUAL(rig.cpu.pc, kCode);
     CHECK(rig.console.bios().call(old) == Bios::Flow::Return);
 
-    CHECK_EQUAL(rig.call(0xA0, 0x01, {1}), 0u); // not there: 0, and no harm done
+    CHECK_EQUAL(rig.call(0xA0, 0xAB, {0}), 0u); // not there: 0, and no harm done
     CHECK(Bios::nameOf(0xA0, 0x3F) == "A(3Fh) printf");
     CHECK(!Bios::isEntry(0x80010000));
 }
@@ -343,9 +344,155 @@ void endings() {
     CHECK_EQUAL(other.console.exitCode, -1);
 }
 
+const std::filesystem::path kFolder = TestDisc::temporaryFolder();
+
+std::string testDisc(const std::vector<p_byte> &program = {}) {
+    return TestDisc::make(kFolder, "test", program);
+}
+
+void files() {
+    Rig rig;
+    CHECK_EQUAL(rig.call(0xB0, 0x32, {rig.text("cdrom:\\NUMBERS.BIN;1"), 1}), 0xFFFFFFFFu); // no disc
+    rig.console.loadDisc(testDisc());
+    rig.console.powerCycle();
+    rig.cpu.r[CpuState::SP] = 0x801FF000;
+
+    const p_word handle = rig.call(0xB0, 0x32, {rig.text("cdrom:\\numbers.bin;1"), 1});
+    CHECK_EQUAL(handle, 2u);
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, 0x80100000, 100}), 0xFFFFFFFFu); // not whole sectors
+    CHECK_EQUAL(rig.call(0xB0, 0x54), 0x16u);
+    CHECK_EQUAL(rig.call(0xB0, 0x55, {handle}), 0x16u);
+    const std::uint64_t before = rig.console.scheduler().now();
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, 0x80100000, 0x1000}), 0x1000u);
+    // As slow as a console: 2 sectors at 150 a second, and finding them.
+    const double took = static_cast<double>(rig.console.scheduler().now() - before) / Scheduler::kClockHz;
+    CHECK(took > 0.02 && took < 1.0);
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, 0x80101000, 0x1000}), 5000u - 0x1000);
+    for (p_word i = 0; i < 5000; ++i)
+        CHECK_EQUAL(rig.memory.readByte(0x80100000 + i), TestDisc::numberAt(i));
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, 0x80101000, 0x800}), 0xFFFFFFFFu); // at the end
+    CHECK_EQUAL(rig.call(0xB0, 0x33, {handle, 0x800, 0}), 0x800u);
+    CHECK_EQUAL(rig.call(0xB0, 0x34, {handle, 0x80110000, 0x800}), 0x800u);
+    CHECK_EQUAL(rig.memory.readByte(0x80110001), TestDisc::numberAt(0x801));
+    CHECK_EQUAL(rig.call(0xB0, 0x35, {handle, 0x80100000, 0x800}), 0u);
+    CHECK_EQUAL(rig.call(0xB0, 0x36, {handle}), handle);
+    CHECK_EQUAL(rig.call(0xB0, 0x36, {handle}), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.call(0xB0, 0x54), 0x09u);
+
+    CHECK_EQUAL(rig.call(0xB0, 0x32, {rig.text("cdrom:\\NONE.BIN;1"), 1}), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.call(0xB0, 0x54), 0x02u);
+    CHECK_EQUAL(rig.call(0xB0, 0x32, {rig.text("disk:\\NONE.BIN;1"), 1}), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.call(0xB0, 0x54), 0x13u);
+
+    // The current directory
+    CHECK_EQUAL(rig.call(0xB0, 0x32, {rig.text("cdrom:INNER.DAT;1"), 1}), 0xFFFFFFFFu);
+    CHECK_EQUAL(rig.call(0xB0, 0x40, {rig.text("cdrom:\\DATA")}), 1u);
+    CHECK_EQUAL(rig.call(0xB0, 0x32, {rig.text("cdrom:INNER.DAT;1"), 1}), 2u);
+    CHECK_EQUAL(rig.call(0xB0, 0x40, {rig.text("cdrom:\\")}), 1u);
+
+    // Looking for files
+    constexpr p_word kEntry = 0x80040000;
+    CHECK_EQUAL(rig.call(0xB0, 0x42, {rig.text("cdrom:\\S*"), kEntry}), kEntry);
+    CHECK(rig.textAt(kEntry) == "SOUND.XA;1");
+    CHECK_EQUAL(rig.memory.readWord(kEntry + 0x18), static_cast<p_word>(TestDisc::kSoundSectors * 2048));
+    CHECK_EQUAL(rig.memory.readWord(kEntry + 0x20), static_cast<p_word>(TestDisc::kSound));
+    CHECK_EQUAL(rig.call(0xB0, 0x43, {kEntry}), kEntry);
+    CHECK(rig.textAt(kEntry) == "SYSTEM.CNF;1");
+    CHECK_EQUAL(rig.call(0xB0, 0x43, {kEntry}), 0u);
+
+    // Sectors
+    CHECK_EQUAL(rig.call(0xA0, 0xA4, {rig.text("cdrom:\\DATA\\INNER.DAT;1")}), static_cast<p_word>(TestDisc::kInner));
+    rig.cpu.status = 0; // also with interrupts off
+    CHECK_EQUAL(rig.call(0xA0, 0xA5, {1, TestDisc::kInner, 0x80120000}), 1u);
+    CHECK_EQUAL(rig.memory.readByte(0x80120005), 0xA5u);
+    CHECK_EQUAL(rig.call(0xA0, 0xA6) & 0xF3, 0x02u);
+}
+
+/// Reading that goes on while the program does something else, and ends with events.
+void discEvents() {
+    Rig rig;
+    rig.console.loadDisc(testDisc());
+    rig.console.powerCycle();
+    rig.cpu.r[CpuState::SP] = 0x801FF000;
+    rig.cpu.status          = CpuState::HardwareInterrupt | CpuState::InterruptsEnabled;
+    const auto open = [&rig](p_word spec) {
+        const p_word event = rig.call(0xB0, 0x08, {0xF0000003, spec, 0x2000, 0});
+        rig.call(0xB0, 0x0C, {event});
+        return event;
+    };
+    const p_word complete = open(0x20), dataEnd = open(0x80), error = open(0x8000);
+    const p_word loop = rig.code({0x1000FFFF, kNop}); // a branch to itself
+    const auto   wait = [&](p_word event) {
+        for (int frame = 0; frame < 200; ++frame) {
+            rig.cpu.pc = loop;
+            rig.console.runFrames(1);
+            if (rig.call(0xB0, 0x0B, {event}) == 1)
+                return true;
+        }
+        return false;
+    };
+    rig.memory.writeWord(kText, 0x00250200); // 00:02:25 in BCD
+    CHECK_EQUAL(rig.call(0xA0, 0x78, {kText}), 1u);
+    CHECK_EQUAL(rig.call(0xA0, 0x7C, {kText + 8}), 0u); // still busy
+    CHECK(wait(complete));
+    CHECK_EQUAL(rig.call(0xA0, 0x7E, {2, 0x80100000, 0x80}), 1u);
+    CHECK(wait(dataEnd));
+    CHECK_EQUAL(rig.memory.readByte(0x80100000 + 2049), TestDisc::numberAt(2049));
+    CHECK(wait(complete));
+    CHECK_EQUAL(rig.call(0xA0, 0x7C, {kText + 8}), 1u);
+    CHECK(wait(complete));
+    CHECK_EQUAL(rig.memory.readByte(kText + 8), 0x02u);
+    // An error: no such place
+    rig.memory.writeWord(kText, 0x00999999);
+    CHECK_EQUAL(rig.call(0xA0, 0x78, {kText}), 1u);
+    CHECK(wait(error));
+    rig.call(0xA0, 0x94, {kText + 12, kText + 13});
+    CHECK_EQUAL(rig.memory.readByte(kText + 13), 0x10u);
+}
+
+/// A disc that starts a program, which starts another one from the disc.
+void discPrograms() {
+    // Counts at 80050000, then LoadExec("cdrom:\\PSX.EXE;1"), until it has run twice.
+    constexpr p_word                    kOut = 0x20; ///< the instruction where it ends
+    const std::initializer_list<p_word> code = {
+        lui(8, 0x8005), lw(9, 0, 8), kNop, addiu(9, 9, 1), sw(9, 0, 8), addiu(10, 0, 2), 0x112A0000 | (kOut - 7), kNop,
+        lui(4, 0x8001), addiu(4, 4, 0x60), lui(5, 0x801F), addiu(6, 0, 0), addiu(10, 0, 0xA0), jr(10), addiu(9, 0, 0x51)};
+    std::vector<p_byte> program(0x800 + 0x800);
+    const auto          word = [&program](std::size_t at, p_word value) { std::memcpy(&program[at], &value, 4); };
+    std::memcpy(program.data(), "PS-X EXE", 8);
+    word(0x10, 0x80010000);
+    word(0x18, 0x80010000);
+    word(0x1C, 0x800);
+    std::size_t at = 0x800;
+    for (const p_word instruction : code) {
+        word(at, instruction);
+        at += 4;
+    }
+    std::memcpy(&program[0x800 + 0x60], "cdrom:\\PSX.EXE;1", 17);
+    const p_word out[] = {addiu(4, 0, 9), addiu(10, 0, 0xA0), jr(10), addiu(9, 0, 0x06)}; // exit(9)
+    for (std::size_t i = 0; i < 4; ++i)
+        word(0x800 + kOut * 4 + 4 * i, out[i]);
+
+    Interpreter console;
+    CHECK(!console.loadFromDisc()); // no disc
+    CHECK(console.loadDisc(testDisc(program)));
+    console.powerCycle();
+    CHECK(console.loadFromDisc());
+    CHECK_EQUAL(console.cpu().pc, 0x80010000u);
+    CHECK_EQUAL(console.cpu().r[CpuState::SP], 0x801FFF00u); // from SYSTEM.CNF
+    console.runFrames(600);
+    CHECK(console.ended);
+    CHECK_EQUAL(console.exitCode, 9);
+    CHECK_EQUAL(console.memory().readWord(0x80050000), 2u);
+}
+
 } // namespace
 
 int main() {
+    files();
+    discEvents();
+    discPrograms();
+    std::filesystem::remove_all(kFolder);
     strings();
     memoryFunctions();
     printing();

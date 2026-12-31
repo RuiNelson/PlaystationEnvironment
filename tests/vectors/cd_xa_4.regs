@@ -1,0 +1,20 @@
+# XA-ADPCM: stream 4 of the tests' disc, which leaves nothing to round but in the
+# conversion to 44.1 kHz.
+disc
+cd 0A 2 = 3:02 2:02
+w16 1F801DAA 0000
+w16 1F801DAC 0004
+w16 1F801D80 3FFF
+w16 1F801D82 3FFF
+w16 1F801D84 0000
+w16 1F801D86 0000
+w16 1F801DB0 7FFF
+w16 1F801DB2 7FFF
+wait 1000
+w16 1F801DAA C001
+cd 0EC8 = 3:02
+cd 0D0104 = 3:02
+cd 02000240 = 3:02
+cd 1B = 3:02
+wait 2000000
+listen 6000 = 4FFC8BA1

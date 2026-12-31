@@ -66,6 +66,10 @@ class Scheduler {
         SerialByte,
         SerialAcknowledge,
         SPU,
+        CDCommand,
+        CDLater,
+        CDDeliver,
+        CDDrive,
         Count,
     };
 

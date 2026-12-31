@@ -51,9 +51,9 @@ def heard(path: Path, quieter: bool) -> list[tuple[int, int]]:
     return [((left * 3 + 2) >> 2, (right * 3 + 2) >> 2) if quieter else (left, right) for left, right in samples[start:]]
 
 
-def compare_sound(program: Path, ours: Path, beetle: Path) -> bool:
+def compare_sound(program: Path, ours: Path, beetle: Path, seconds: float) -> bool:
     theirs, mine = heard(beetle, False), heard(ours, True)
-    length = min(len(theirs), len(mine))
+    length = min(len(theirs), len(mine), int(seconds * 44100))
     differ = [at for at in range(length) if theirs[at] != mine[at]]
     enough = length >= 4410
     same = enough and not differ
@@ -82,7 +82,7 @@ def compare(program: Path, arguments: argparse.Namespace) -> bool:
             if run.returncode != 0:
                 print(f"{program.stem}: failed\n{run.stdout}{run.stderr}")
                 return False
-            return compare_sound(program, work / "ours.wav", work / "beetle.wav")
+            return compare_sound(program, work / "ours.wav", work / "beetle.wav", arguments.seconds)
         width, height, pixels = read_png(work / "picture.png")
         (work / "picture.png").replace(work / "beetle.png")
         wanted = work / "wanted.rgb"
@@ -107,6 +107,7 @@ def main() -> None:
     parser.add_argument("--ours", required=True, type=Path, help="the run_program executable")
     parser.add_argument("--frame", type=int, default=200, help="which of Beetle's frames to look for (default 200)")
     parser.add_argument("--sound", action="store_true", help="compare the sound of the first frames instead")
+    parser.add_argument("--seconds", type=float, default=3600, help="how much of the sound to compare")
     parser.add_argument("--analog", action="store_true", help="a DualShock in port 0 instead of a digital pad")
     parser.add_argument("--pad", default="none", help="buttons held in port 0, and sticks: cross+up:1,0,0,0")
     parser.add_argument("--keep", type=Path, help="leave the pictures in this folder")

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data_types.hpp"
+#include "system/cdrom/CDROM.hpp"
 #include "system/cpu/Executable.hpp"
 #include "system/controllers/Controllers.hpp"
 #include "system/controllers/Pad.hpp"
@@ -175,6 +176,22 @@ class PlaystationEnvironment {
     SPU &spu() {
         return spu_;
     }
+    /// The disc drive. Needs the scheduler's lock, except for setting it up before boot().
+    CDROM &cdrom() {
+        return cdrom_;
+    }
+    /// Puts the disc of a CUE, BIN or ISO file in the drive. Call before boot().
+    /// False when it cannot be read.
+    bool loadDisc(const std::string &path) {
+        auto disc = DiscImage::open(path);
+        cdrom_.setDisc(disc);
+        return disc != nullptr;
+    }
+    /// The disc in the drive, to read files from directly; null for none.
+    std::shared_ptr<DiscImage> disc() const {
+        const auto guard = scheduler_.lock();
+        return cdrom_.disc();
+    }
     /// The host's loudspeakers.
     SoundOutput &soundOutput() {
         return soundOutput_;
@@ -281,6 +298,7 @@ class PlaystationEnvironment {
     GPU                 gpu_;
     Display             display_;
     SPU                 spu_;
+    CDROM               cdrom_;
     SoundOutput         soundOutput_;
     GTE                 gte_;
     Controllers         controllers_;

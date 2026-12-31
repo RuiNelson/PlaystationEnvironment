@@ -49,7 +49,10 @@ python3 tools/beetle/compare.py --beetle build-beetle/beetle_run \
 ```
 
 `--pad cross+up` holds buttons down on both, and `--analog` plugs in a DualShock.
-`--sound` compares what is heard instead, sample by sample.
+`--sound` compares what is heard instead, sample by sample. A program can also be the
+CUE sheet of a disc; Beetle's BIOS needs some seconds to start one, so add
+`--frame 700`. `build_examples.sh programs SDK build/playstation_environment_test_disc`
+makes one of the CD-XA example.
 
 To have them among the tests, configure the library with
 `-DPLAYSTATION_ENVIRONMENT_BEETLE_RUN=.../beetle_run` and
@@ -65,6 +68,10 @@ or in `~/.local/mipsel-none-elf/bin`.
 ```bash
 python3 tools/beetle/record.py --runner build-beetle/beetle_run tests/vectors/*.regs
 ```
+
+The `cd*.regs` scripts need the tests' disc: add
+`--disc build/playstation_environment_test_disc`, which makes it
+(`tests/support/TestDisc.hpp`).
 
 The drawing scripts, `gpu_*.regs`, are written by `generate_gpu.py`: random
 primitives, the same ones every time. `generate_spu.py` does the same with random

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 
 namespace {
 
@@ -58,13 +59,50 @@ void RecompiledEnvironment::handleInterrupts() {
 }
 
 bool RecompiledEnvironment::start(const std::string &path) {
-    const auto program = loadExecutable(path);
+    return begin(loadExecutable(path), 0);
+}
+
+bool RecompiledEnvironment::startDisc() {
+    const auto image = disc();
+    if (!image) {
+        Logger::log("[PSE] there is no disc to start from");
+        return false;
+    }
+    std::string name  = "PSX.EXE";
+    p_word      stack = 0;
+    if (const auto contents = image->readFile("SYSTEM.CNF")) {
+        std::istringstream lines(std::string(contents->begin(), contents->end()));
+        for (std::string line; std::getline(lines, line);) {
+            const auto equals = line.find('=');
+            if (equals == std::string::npos)
+                continue;
+            const auto word = [](std::string text) { // without the spaces around it
+                text.erase(0, std::min(text.find_first_not_of(" \t"), text.size()));
+                return text.substr(0, text.find_first_of(" \t\r"));
+            };
+            const std::string key = word(line.substr(0, equals)), value = word(line.substr(equals + 1));
+            if (key == "BOOT")
+                name = value.substr(value.find(':') == std::string::npos ? 0 : value.find(':') + 1);
+            else if (key == "STACK")
+                stack = static_cast<p_word>(std::strtoul(value.c_str(), nullptr, 16));
+        }
+    }
+    const auto file = image->readFile(name);
+    if (!file) {
+        Logger::log("[PSE] %s is not on the disc", name.c_str());
+        return false;
+    }
+    return begin(Executable::load(*file, name, memory()), stack);
+}
+
+/// @p stack is where the program's stack starts if its own header does not say.
+bool RecompiledEnvironment::begin(const std::optional<Executable> &program, p_word stack) {
     if (!program)
         return false;
-    constexpr p_word kUsualStack = 0x801FFFF0;
+    const p_word usualStack      = stack != 0 ? stack : 0x801FFFF0;
     cpu_.pc                      = program->entry;
     cpu_.r[CpuState::GP]         = program->globals;
-    cpu_.r[CpuState::SP]         = program->stack != 0 ? program->stack : kUsualStack;
+    cpu_.r[CpuState::SP]         = program->stack != 0 ? program->stack : usualStack;
     cpu_.r[CpuState::FP]         = cpu_.r[CpuState::SP];
     cpu_.r[CpuState::A0]         = 1; // as the BIOS passes argc and argv
     cpu_.r[CpuState::A1]         = 0;
