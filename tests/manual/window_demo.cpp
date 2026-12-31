@@ -6,7 +6,8 @@
 //   playstation_environment_window_demo --config-controls
 //
 // Player 1 moves the ball (keys: arrows; the pad's left stick in analog mode), Cross
-// and Square try the motors. B, or the gamepad's guide button, is Analog.
+// and Square try the motors, Circle and Triangle play a note with an echo. B, or the
+// gamepad's guide button, is Analog.
 //
 // Ctrl+F fullscreen, Ctrl+Q quit, Ctrl+R restart, Ctrl+P picture, Ctrl+S VRAM.
 
@@ -52,6 +53,7 @@ class WindowDemo final : public PlaystationEnvironment {
         bus.writeWord(kGP0, 0xA0000000);
         bus.writeWord(kGP0, 0x000002C0);
         bus.writeWord(kGP0, 0x00400040);
+        setUpSound();
         const auto texel = [](int x, int y) -> p_word {
             if ((x - 32) * (x - 32) + (y - 32) * (y - 32) > 1000)
                 return 0;
@@ -81,6 +83,46 @@ class WindowDemo final : public PlaystationEnvironment {
             gpu().compose(picture);
             pictureImage(picture).printToPNG("window_demo_picture.png");
             vramImage(gpu()).printToPNG("window_demo_vram.png");
+        }
+    }
+
+    static constexpr p_word kSPU = 0x1F801C00;
+
+    void setUpSound() {
+        auto      &bus = memory();
+        const auto set = [&bus](p_word offset, int value) { bus.writeHalf(kSPU + offset, static_cast<p_half>(value)); };
+        set(0x1AA, 0xC000);
+        set(0x180, 0x3FFF);
+        set(0x182, 0x3FFF);
+        set(0x1A6, 0x1000 / 8);
+        set(0x1A8, 0x0702); // one block, repeating: a sine wave of 28 samples
+        for (int i = 0; i < 28; i += 4) {
+            int half = 0;
+            for (int j = 0; j < 4; ++j)
+                half |= (static_cast<int>(std::lround(7 * std::sin((i + j) * 6.283185 / 28))) & 0xF) << (4 * j);
+            set(0x1A8, half);
+        }
+        set(0x1AA, 0xC010);
+        // Echo: the "hall" of Sony's library, from psx-spx.
+        static constexpr int kHall[] = {
+            0x01A5, 0x0139, 0x6000, 0x5000, 0x4C00, 0xB800, 0xBC00, 0xC000, 0x6000, 0x5C00, 0x15BA,
+            0x11BB, 0x14C2, 0x10BD, 0x11BC, 0x0DC1, 0x11C0, 0x0DC3, 0x0DC0, 0x09C1, 0x0BC4, 0x07C1,
+            0x0A00, 0x06CD, 0x09C2, 0x05C1, 0x05C0, 0x041A, 0x0274, 0x013A, 0x8000, 0x8000};
+        for (p_word i = 0; i < 32; ++i)
+            set(0x1C0 + 2 * i, kHall[i]);
+        set(0x1A2, (0x80000 - 0xADE0) / 8);
+        set(0x184, 0x2000);
+        set(0x186, 0x2000);
+        set(0x198, 3);
+        set(0x1AA, 0xC080);
+        for (int voice = 0; voice < 2; ++voice) {
+            const auto at = static_cast<p_word>(voice * 16);
+            set(at, voice == 0 ? 0x0C00 : 0x0400); // one more to the left, one to the right
+            set(at + 2, voice == 0 ? 0x0400 : 0x0C00);
+            set(at + 4, 0x1000 * (voice == 0 ? 440 : 660) / 1575);
+            set(at + 6, 0x1000 / 8);
+            set(at + 8, 0x2FAF);
+            set(at + 10, 0xCF4F);
         }
     }
 
@@ -116,10 +158,13 @@ class WindowDemo final : public PlaystationEnvironment {
             command({0x43, 0, 0, 0, 0, 0, 0, 0});
             motorsReady_ = true;
         }
-        const p_word held = ~buttons_;
+        const p_word held = ~buttons_, before = buttons_;
         const auto   data = command({0x42, 0, static_cast<p_byte>(held >> 15 & 1), static_cast<p_byte>((held >> 14 & 1) * 255),
                                      0, 0, 0, 0});
         buttons_          = data[2] | data[3] << 8 | 0xFFFF0000u;
+        const auto pressed = static_cast<p_word>(before & ~buttons_);
+        if ((pressed & 0x3000) != 0) // Triangle and Circle
+            bus.writeHalf(kSPU + 0x188, static_cast<p_half>((pressed >> 13 & 1) | (pressed >> 11 & 2)));
         const auto down   = [this](unsigned bit) { return (buttons_ >> bit & 1) == 0 ? 1.0 : 0.0; };
         ballX_ += 3 * (down(5) - down(7));
         ballY_ += 3 * (down(6) - down(4));
@@ -221,4 +266,5 @@ int main(int argc, char **argv) {
     demo.display().setIntegerScaling(integer);
     demo.display().setScalingFilter(filter);
     demo.boot();
+    std::printf("%u gaps in the sound\n", demo.soundOutput().gaps());
 }

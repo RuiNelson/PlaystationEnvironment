@@ -3,18 +3,20 @@
 #include "support/HeadlessConsole.hpp"
 #include "system/gte/GTE.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
 
-inline p_word crc32Of(const std::vector<p_half> &pixels) {
+inline p_word crc32Of(const std::vector<p_half> &halves) {
     p_word crc = ~p_word{0};
-    for (const p_half pixel : pixels) {
-        for (const p_word byte : {pixel & 0xFFu, p_word{pixel} >> 8}) {
+    for (const p_half half : halves) {
+        for (const p_word byte : {half & 0xFFu, p_word{half} >> 8}) {
             crc ^= byte;
             for (int bit = 0; bit < 8; ++bit)
                 crc = crc >> 1 ^ ((crc & 1) != 0 ? 0xEDB88320u : 0u);
@@ -31,6 +33,73 @@ inline void writePPM(const std::string &path, p_word width, const std::vector<p_
         for (const int channel : {(pixel & 31) * 8 + (pixel >> 15), (pixel >> 5 & 31) * 8, (pixel >> 10 & 31) * 8})
             out.put(static_cast<char>(channel));
 }
+
+/// Sound as Beetle puts it out, at 3/4 of the volume, from the first that is not
+/// silent on.
+class Recording {
+    public:
+    void add(std::span<const StereoSample> samples) {
+        for (const StereoSample sample : samples)
+            if (!halves_.empty() || sample != StereoSample{})
+                for (const int side : {sample.left, sample.right})
+                    halves_.push_back(static_cast<p_half>((side * 3 + 2) >> 2));
+    }
+    /// The first @p count samples, or as many as there are.
+    std::vector<p_half> first(std::size_t count) const {
+        return {halves_.begin(), halves_.begin() + static_cast<std::ptrdiff_t>(std::min(halves_.size(), 2 * count))};
+    }
+
+    private:
+    std::vector<p_half> halves_;
+};
+
+/// Moves data to and from sound RAM as tools/beetle/player/player.c does.
+template <typename Advance>
+class SoundTransfer {
+    public:
+    SoundTransfer(SystemMemory &memory, const Advance &advance) : memory_(memory), advance_(advance) {
+    }
+    void write(p_word address, const std::string &hex) {
+        const auto attr = static_cast<p_half>(memory_.readHalf(0x1F801DAA) & ~0x30);
+        for (std::size_t at = 0; at + 3 < hex.size(); address += 64) {
+            mode(attr, 0);
+            memory_.writeHalf(0x1F801DA6, static_cast<p_half>(address >> 3));
+            for (int i = 0; i < 32 && at + 3 < hex.size(); ++i, at += 4)
+                memory_.writeHalf(0x1F801DA8, static_cast<p_half>(std::stoul(hex.substr(at + 2, 2) + hex.substr(at, 2), nullptr, 16)));
+            mode(attr, 1);
+            while ((memory_.readHalf(0x1F801DAE) & 0x400) != 0)
+                advance_(40);
+        }
+        mode(attr, 0);
+    }
+    std::vector<p_half> read(p_word address, p_word count) {
+        constexpr p_word kBuffer = 0x100000;
+        const auto       attr    = static_cast<p_half>(memory_.readHalf(0x1F801DAA) & ~0x30);
+        mode(attr, 0);
+        memory_.writeHalf(0x1F801DA6, static_cast<p_half>(address >> 3));
+        mode(attr, 3);
+        memory_.writeWord(0x1F8010F0, memory_.readWord(0x1F8010F0) | 0x00080000);
+        memory_.writeWord(0x1F8010C0, kBuffer);
+        memory_.writeWord(0x1F8010C4, 0x10 | (count / 32) << 16);
+        memory_.writeWord(0x1F8010C8, 0x01000200);
+        while ((memory_.readWord(0x1F8010C8) & 0x01000000) != 0)
+            advance_(40);
+        mode(attr, 0);
+        std::vector<p_half> halves(count);
+        for (p_word i = 0; i < count; ++i)
+            halves[i] = memory_.readHalf(kBuffer + 2 * i);
+        return halves;
+    }
+
+    private:
+    void mode(p_half attr, p_word which) {
+        memory_.writeHalf(0x1F801DAA, static_cast<p_half>(attr | which << 4));
+        while ((memory_.readHalf(0x1F801DAE) & 0x30u) != which << 4)
+            advance_(40);
+    }
+    SystemMemory  &memory_;
+    const Advance &advance_;
+};
 
 /// The register states tools/beetle/player/player.c makes up for a GTE command,
 /// and its hash of the results. What came out is appended to @p all if given.
@@ -145,7 +214,7 @@ std::string talkToPad(PlaystationEnvironment &console, p_word port, const std::s
 /**
  * Replays a register script (tools/beetle/record.py describes the format) and
  * compares every read with what Beetle PSX gave. Returns how many differ. With
- * IMAGE_DUMP_DIR set in the environment, images are written there.
+ * IMAGE_DUMP_DIR set in the environment, images and sound are written there.
  */
 inline int replayRegisterScript(PlaystationEnvironment &console, const std::string &path) {
     // About what the player on the PS1 side spends on an operation.
@@ -163,6 +232,10 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
     const auto    read   = [&memory](const std::string &width, p_word address) -> p_word {
         return width == "8" ? memory.readByte(address) : width == "16" ? memory.readHalf(address) : memory.readWord(address);
     };
+
+    Recording recording;
+    console.spu().setOutput([&recording](std::span<const StereoSample> samples) { recording.add(samples); });
+    SoundTransfer sound(memory, advance);
 
     int         failures = 0;
     int         number   = 0;
@@ -212,6 +285,41 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
             if (!text || hashOfGTE(command, seed, count) != expected) {
                 std::fprintf(stderr, "%s:%d: GTE command %07X differs from Beetle's\n", path.c_str(), number,
                              static_cast<unsigned>(command));
+                ++failures;
+            }
+            continue;
+        }
+        if (name == "sram") {
+            p_word      to = 0;
+            std::string bytes;
+            text >> to >> bytes;
+            sound.write(to, bytes);
+            continue;
+        }
+        if (name == "noise") {
+            std::string equals;
+            p_word      level = 0;
+            text >> equals >> level;
+            console.spu().setNoiseLevel(static_cast<p_half>(level));
+            memory.writeHalf(0x1F801DAA, 0xC000);
+            continue;
+        }
+        if (name == "sread" || name == "listen") {
+            p_word      from = 0, count = 0, expected = 0;
+            std::string equals;
+            if (name == "sread")
+                text >> from;
+            text >> count >> equals >> expected;
+            const std::vector<p_half> halves = name == "sread" ? sound.read(from, count) : recording.first(count);
+            if (const char *folder = std::getenv("IMAGE_DUMP_DIR")) {
+                const auto    slash = path.rfind('/') + 1;
+                std::ofstream out(std::string(folder) + '/' + path.substr(slash, path.rfind('.') - slash) + '-' +
+                                      std::to_string(number) + ".raw", std::ios::binary);
+                out.write(reinterpret_cast<const char *>(halves.data()), static_cast<std::streamsize>(halves.size() * 2));
+            }
+            if (!text || crc32Of(halves) != expected) {
+                std::fprintf(stderr, "%s:%d: the sound%s differs from Beetle's\n", path.c_str(), number,
+                             name == "sread" ? " RAM" : "");
                 ++failures;
             }
             continue;
@@ -287,5 +395,6 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
             ++failures;
         }
     }
+    console.spu().setOutput(nullptr);
     return failures;
 }

@@ -49,6 +49,7 @@ python3 tools/beetle/compare.py --beetle build-beetle/beetle_run \
 ```
 
 `--pad cross+up` holds buttons down on both, and `--analog` plugs in a DualShock.
+`--sound` compares what is heard instead, sample by sample.
 
 To have them among the tests, configure the library with
 `-DPLAYSTATION_ENVIRONMENT_BEETLE_RUN=.../beetle_run` and
@@ -66,7 +67,8 @@ python3 tools/beetle/record.py --runner build-beetle/beetle_run tests/vectors/*.
 ```
 
 The drawing scripts, `gpu_*.regs`, are written by `generate_gpu.py`: random
-primitives, the same ones every time. To check more than the tests keep, give it
+primitives, the same ones every time. `generate_spu.py` does the same with random
+voices, for `spu_*.regs`. To check more than the tests keep, give it
 a seed and a temporary folder, record the result, and pass the files to the
 registers test:
 
@@ -77,7 +79,7 @@ python3 tools/beetle/record.py --runner build-beetle/beetle_run /tmp/fuzz/*.regs
 build/playstation_environment_registers_test /tmp/fuzz/*.regs
 ```
 
-`record.py --dump DIR` writes Beetle's pictures out, and the test writes its own
+`record.py --dump DIR` writes Beetle's pictures and sound out, and the test writes its own
 to `$IMAGE_DUMP_DIR`.
 
 The format is described at the top of `record.py`. `--check` compares without

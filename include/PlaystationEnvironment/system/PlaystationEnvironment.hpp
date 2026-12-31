@@ -11,6 +11,8 @@
 #include "system/gte/GTE.hpp"
 #include "system/memory/DMA.hpp"
 #include "system/memory/SystemMemory.hpp"
+#include "system/sound/SPU.hpp"
+#include "system/sound/SoundOutput.hpp"
 #include "system/timing/Scheduler.hpp"
 #include "system/timing/Timers.hpp"
 #include "system/timing/VideoTiming.hpp"
@@ -170,6 +172,13 @@ class PlaystationEnvironment {
     Display &display() {
         return display_;
     }
+    SPU &spu() {
+        return spu_;
+    }
+    /// The host's loudspeakers.
+    SoundOutput &soundOutput() {
+        return soundOutput_;
+    }
     /// The keyboard and gamepads of the host.
     Controllers &controllers() {
         return controllers_;
@@ -271,10 +280,13 @@ class PlaystationEnvironment {
     DMA                 dma_;
     GPU                 gpu_;
     Display             display_;
+    SPU                 spu_;
+    SoundOutput         soundOutput_;
     GTE                 gte_;
     Controllers         controllers_;
     std::array<Pad, 2>  pads_;
     SerialPort          serialPort_;
+    double              speed_          = 1; ///< of the clock, against the console's
     std::uint32_t       padsConfigured_ = 0; ///< Controllers::configurationGeneration() they follow
 
     VideoStandard              videoStandard_ = VideoStandard::NTSC;

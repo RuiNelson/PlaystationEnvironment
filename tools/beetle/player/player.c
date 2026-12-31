@@ -8,7 +8,8 @@
  *
  * Operations at SCRIPT_BASE, four words each: code, address, value, mask.
  * OP_GP0 is followed by its `value` data words, padded to a multiple of four;
- * OP_PAD by its `value` bytes, one to a word, likewise.
+ * OP_PAD by its `value` bytes and OP_SRAM by its `value` halfwords, one to a
+ * word, likewise.
  * Results at RESULT_BASE: DONE_MAGIC once finished, the number of result words,
  * then one word per read and two pixels a word per image.
  */
@@ -21,7 +22,7 @@ typedef unsigned int   u32;
 #define RESULT_BASE 0x80100000u
 #define DONE_MAGIC  0x454E4F44u /* "DONE" */
 
-enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE, OP_PAD };
+enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE, OP_PAD, OP_SRAM, OP_SREAD, OP_NOISE };
 
 #define GP0     (*(volatile u32 *)0xBF801810u)
 #define GP1     (*(volatile u32 *)0xBF801814u)
@@ -145,6 +146,75 @@ static void talk_to_pad(u32 port, const volatile u32 *bytes, u32 count, volatile
     spin(1000);
 }
 
+/* ── Sound RAM ────────────────────────────────────────────────────────────
+ * As psx-spx has it done. The tests do the same: tests/support/RegisterScript.hpp. */
+
+#define SPU_REG(offset) (*(volatile u16 *)(0xBF801C00u + (offset)))
+#define SPU_TSA         SPU_REG(0x1A6)
+#define SPU_DATA        SPU_REG(0x1A8)
+#define SPU_ATTR        SPU_REG(0x1AA)
+#define SPU_STATX       SPU_REG(0x1AE)
+#define DMA4_MADR       (*(volatile u32 *)0xBF8010C0u)
+#define DMA4_BCR        (*(volatile u32 *)0xBF8010C4u)
+#define DMA4_CHCR       (*(volatile u32 *)0xBF8010C8u)
+#define DPCR            (*(volatile u32 *)0xBF8010F0u)
+
+static void sound_transfer(u32 attr, u32 mode) {
+    SPU_ATTR = (u16)(attr | mode << 4);
+    while ((SPU_STATX & 0x30) != mode << 4) {
+    }
+}
+
+static void write_sound_ram(u32 address, const volatile u32 *halves, u32 count) {
+    const u32 attr = SPU_ATTR & ~0x30u;
+    while (count != 0) {
+        u32 i, now = count < 32 ? count : 32;
+        sound_transfer(attr, 0);
+        SPU_TSA = (u16)(address >> 3);
+        for (i = 0; i < now; ++i)
+            SPU_DATA = (u16)*halves++;
+        sound_transfer(attr, 1);
+        while (SPU_STATX & 0x400) {
+        }
+        address += now * 2;
+        count -= now;
+    }
+    sound_transfer(attr, 0);
+}
+
+/* `count` halfwords, in blocks of 32. */
+static void read_sound_ram(u32 address, u32 count, volatile u32 *result) {
+    const u32 attr = SPU_ATTR & ~0x30u;
+    sound_transfer(attr, 0);
+    SPU_TSA = (u16)(address >> 3);
+    sound_transfer(attr, 3);
+    DPCR |= 0x00080000;
+    DMA4_MADR = (u32)result & 0x1FFFFF;
+    DMA4_BCR  = 0x10 | (count / 32) << 16;
+    DMA4_CHCR = 0x01000200;
+    while (DMA4_CHCR & 0x01000000) {
+    }
+    sound_transfer(attr, 0);
+}
+
+/* What the noise generator puts out, by way of voice 1 and its capture buffer:
+ * at volume -8000h, it is there negated. Leaves the slowest noise on. */
+static u32 noise_level(void) {
+    static u32 block[16];
+    SPU_ATTR        = 0xC000;
+    SPU_REG(0x18C)  = 2;    /* off, */
+    SPU_REG(0x18)   = 0;
+    SPU_REG(0x1A)   = 0x1F; /* never dying away */
+    SPU_REG(0x194)  = 2;
+    spin(3000);
+    SPU_REG(0x1C) = 0x8000;
+    spin(700000);
+    read_sound_ram(0x800, 32, (volatile u32 *)((u32)block | 0x20000000));
+    SPU_REG(0x1C)  = 0;
+    SPU_REG(0x194) = 0;
+    return -((volatile u32 *)((u32)block | 0x20000000))[15] & 0xFFFF;
+}
+
 /* About `cycles` CPU cycles: two instructions a turn, from the I-cache. */
 static void spin(u32 cycles) {
     u32 turns = cycles / 2;
@@ -203,6 +273,15 @@ __attribute__((section(".start"), used, noreturn)) void _start(void) {
                 count += 1 + value;
                 op += (value + 3) & ~3u;
                 continue;
+            case OP_SRAM:
+                write_sound_ram(address, op + 4, value);
+                op += (value + 3) & ~3u;
+                continue;
+            case OP_SREAD:
+                read_sound_ram(address, value, result + 2 + count);
+                count += value / 2;
+                continue;
+            case OP_NOISE: read = noise_level(); break;
             default:
                 result[1] = count;
                 result[0] = DONE_MAGIC;

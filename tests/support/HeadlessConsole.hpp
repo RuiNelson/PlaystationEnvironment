@@ -16,6 +16,10 @@ class HeadlessConsole final : public PlaystationEnvironment {
         scheduler().advance(cycles);
     }
 
+    void powerCycle() {
+        resetHardware();
+    }
+
     protected:
     void run() override {
     }

@@ -65,6 +65,7 @@ class Scheduler {
         DMA6,
         SerialByte,
         SerialAcknowledge,
+        SPU,
         Count,
     };
 

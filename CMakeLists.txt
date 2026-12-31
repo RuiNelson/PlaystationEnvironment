@@ -234,6 +234,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     playstation_environment_test(bios)
     playstation_environment_test(recompiled)
     playstation_environment_test(controllers)
+    playstation_environment_test(spu)
 
     # Runs a PS1 program through the test interpreter; see tools/beetle/compare.py.
     add_executable(playstation_environment_run_program tests/programs/run_program.cpp)
@@ -255,6 +256,15 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
                     --beetle ${PLAYSTATION_ENVIRONMENT_BEETLE_RUN}
                     --ours $<TARGET_FILE:playstation_environment_run_program> ${program})
             set_tests_properties(playstation_environment_program_${name} PROPERTIES TIMEOUT 120)
+            if(name STREQUAL "vagsample")
+                foreach(button cross circle)
+                    add_test(NAME playstation_environment_sound_${name}_${button}
+                        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/beetle/compare.py
+                            --beetle ${PLAYSTATION_ENVIRONMENT_BEETLE_RUN} --sound --pad ${button} --frame 600
+                            --ours $<TARGET_FILE:playstation_environment_run_program> ${program})
+                    set_tests_properties(playstation_environment_sound_${name}_${button} PROPERTIES TIMEOUT 120)
+                endforeach()
+            endif()
         endforeach()
     endif()
 

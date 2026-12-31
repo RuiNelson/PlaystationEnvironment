@@ -17,7 +17,7 @@
 PlaystationEnvironment::PlaystationEnvironment(Display::Synchronization synchronization, Display::Scaling scaling)
     : memory_(scheduler_), videoTiming_(scheduler_), timers_(scheduler_, videoTiming_, interrupts_),
       dma_(scheduler_, memory_, interrupts_), gpu_(videoTiming_, interrupts_),
-      display_(scheduler_, synchronization, scaling),
+      display_(scheduler_, synchronization, scaling), spu_(scheduler_, interrupts_),
       pads_{Pad([this] { return controllers_.state(0); }), Pad([this] { return controllers_.state(1); })},
       serialPort_(scheduler_, interrupts_) {
     memory_.mapDevice(InterruptController::kBase, InterruptController::kSize, interrupts_);
@@ -25,6 +25,9 @@ PlaystationEnvironment::PlaystationEnvironment(Display::Synchronization synchron
     memory_.mapDevice(DMA::kBase, DMA::kSize, dma_);
     memory_.mapDevice(GPU::kBase, GPU::kSize, gpu_);
     dma_.setDevice(DMA::Channel::GPU, &gpu_);
+    memory_.mapDevice(SPU::kBase, SPU::kSize, spu_);
+    dma_.setDevice(DMA::Channel::SPU, &spu_);
+    spu_.setOutput([this](std::span<const StereoSample> samples) { soundOutput_.play(samples, speed_); });
     memory_.mapDevice(SerialPort::kBase, SerialPort::kSize, serialPort_);
     for (unsigned port = 0; port < 2; ++port) {
         serialPort_.attach(port, pads_[port]);
@@ -53,6 +56,7 @@ void PlaystationEnvironment::boot() {
         display_.setFullscreen(true);
     bool cursorWasVisible = true;
     controllers_.open();
+    soundOutput_.open();
     bootRunning_.store(true, std::memory_order_release);
     powerOn(false);
 
@@ -123,6 +127,7 @@ void PlaystationEnvironment::boot() {
     }
 
     powerOff();
+    soundOutput_.close();
     controllers_.close();
     display_.close();
     if (cursorWasVisible)
@@ -159,6 +164,7 @@ void PlaystationEnvironment::resetHardware() {
     dma_.reset();
     gpu_.reset(videoStandard_);
     gte_.reset();
+    spu_.reset();
     serialPort_.reset();
     controllers_.clearRemoteState();
     plugPads();
@@ -315,7 +321,8 @@ void PlaystationEnvironment::plugPads() {
 
 void PlaystationEnvironment::updateSpeed() {
     const bool timer = display_.synchronization() == Display::InternalTimer;
-    scheduler_.setSpeed(timer ? turbo_.load(std::memory_order_relaxed) : display_.clockFactor(videoTiming_.frameRate()));
+    speed_ = timer ? turbo_.load(std::memory_order_relaxed) : display_.clockFactor(videoTiming_.frameRate());
+    scheduler_.setSpeed(speed_);
 }
 
 void PlaystationEnvironment::logStatus() {

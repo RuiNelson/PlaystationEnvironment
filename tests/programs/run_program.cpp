@@ -1,13 +1,14 @@
 // Runs a PS1 program on the library through the test interpreter.
 //
 //   run_program PROGRAM.exe [--frames N] [--picture FILE.png] [--find FILE.rgb] [--delay CYCLES]
-//       [--analog] [--pad BUTTON+BUTTON[:LX,LY,RX,RY]]
+//       [--analog] [--pad BUTTON+BUTTON[:LX,LY,RX,RY]] [--sound FILE.wav]
 //
 // Prints what the program wrote to its console. --find looks for a picture of
 // Beetle PSX's among the frames (tools/beetle/compare.py makes and passes it):
 // exit status 0 if one is the same, 3 if none is. --delay lets the console run
 // that long before the program starts. Both ports have a digital pad, or port 0 a
-// DualShock with --analog; --pad holds buttons on it, and sticks (-1 to 1).
+// DualShock with --analog; --pad holds buttons on it, and sticks (-1 to 1). --sound
+// keeps what was heard.
 
 #include "support/Interpreter.hpp"
 #include "support/RegisterScript.hpp"
@@ -25,6 +26,15 @@
 #include <string_view>
 
 namespace {
+
+void writeWAV(const std::string &path, const std::vector<StereoSample> &samples) {
+    const auto                   size   = static_cast<std::uint32_t>(samples.size() * sizeof(StereoSample));
+    const std::array<p_word, 11> header = {0x46464952, 36 + size, 0x45564157, 0x20746D66, 16, 0x00020001,
+                                           SPU::kSampleRate, SPU::kSampleRate * 4, 0x00100004, 0x61746164, size};
+    std::ofstream                out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(header.data()), sizeof header);
+    out.write(reinterpret_cast<const char *>(samples.data()), size);
+}
 
 /// width, height as 32-bit words, then five bits a channel in three bytes a pixel.
 struct Wanted {
@@ -70,7 +80,7 @@ struct Wanted {
 } // namespace
 
 int main(int argc, char **argv) {
-    std::string   program, output, find, held = "none";
+    std::string   program, output, find, sound, held = "none";
     bool          analog = false;
     std::uint64_t frames = 120, delay = 0;
     for (int i = 1; i < argc; ++i) {
@@ -82,6 +92,8 @@ int main(int argc, char **argv) {
             analog = true;
         else if (option == "--pad")
             held = value, ++i;
+        else if (option == "--sound")
+            sound = value, ++i;
         else if (option == "--delay")
             delay = std::strtoull(value, nullptr, 10), ++i;
         else if (option == "--picture")
@@ -91,7 +103,12 @@ int main(int argc, char **argv) {
         else
             program = option;
     }
-    Interpreter console;
+    std::vector<StereoSample> heard;
+    Interpreter               console;
+    if (!sound.empty())
+        console.spu().setOutput([&heard](std::span<const StereoSample> samples) {
+            heard.insert(heard.end(), samples.begin(), samples.end());
+        });
     plugIn(console, analog);
     console.powerCycle(); // so that they were there from the start
     hold(console, held.substr(0, held.find(':')), held.find(':') == std::string::npos ? "" : held.substr(held.find(':') + 1));
@@ -132,6 +149,8 @@ int main(int argc, char **argv) {
         std::printf("| %s\n", line.c_str());
     std::printf("%llu frames, pc %08X%s%s\n", static_cast<unsigned long long>(console.gameUptimeFrames()),
                 static_cast<unsigned>(console.cpu().pc), console.fault.empty() ? "" : ", crashed: ", console.fault.c_str());
+    if (!sound.empty())
+        writeWAV(sound, heard);
     if (!output.empty()) {
         if (find.empty()) {
             const auto guard = console.scheduler().lock();

@@ -16,7 +16,13 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
 for example in beginner/hello graphics/gte graphics/balls demos/n00bdemo sound/vagsample io/pads; do
     name=$(basename "$example")
-    cmake -S "$sdk/share/psn00bsdk/examples/$example" -B "$work/$name" -DCMAKE_BUILD_TYPE=Release \
+    cp -R "$sdk/share/psn00bsdk/examples/$example" "$work/$name-source"
+    # It waits for the SPU's busy flag between two uploads, which Beetle never sets:
+    # there the second would start inside the first. So also wait for the DMA.
+    [ "$name" != vagsample ] || sed -i.orig \
+        's/^\(.*\)SpuIsTransferCompleted(SPU_TRANSFER_WAIT);/&\1while (DMA_CHCR(4) \& (1 << 24)) {}/' \
+        "$work/$name-source/main.c"
+    cmake -S "$work/$name-source" -B "$work/$name" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$sdk/lib/libpsn00b/cmake/sdk.cmake" > "$work/$name.log" 2>&1 &&
         cmake --build "$work/$name" >> "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
     cp "$work/$name/$name.exe" "$output/"
