@@ -37,3 +37,8 @@ build*/
 .DS_Store
 __pycache__/
 beetle-out/
+
+# Captures
+screenshot_*.png
+vram_*.png
+window_demo_*.png

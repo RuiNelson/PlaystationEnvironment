@@ -11,10 +11,15 @@ A script is a text file, one operation per line; addresses and values are hex:
     r16 1F801100 within 20 = 0120    the test may differ by this much (hex)
     wait 200                         about this many CPU cycles (hex)
     until 1F8010A8 01000000 0        poll a word until (word & mask) == value
+    gp0 02FFFFFF 00000000 00100010   send a packet to the GPU once it takes commands
+    image 0 0 40 20 = 1A2B3C4D       read VRAM back: x, y, width, height (hex); the
+                                     CRC-32 of its pixels is recorded
 
 Scripts are updated in place. The C++ tests replay the same files on this
 library's hardware and compare the reads (tests/support/RegisterScript.hpp).
-With --check nothing is written, and a changed result is an error.
+With --check nothing is written, and a changed result is an error. With --dump
+the images are also written out as SCRIPT-LINE.ppm, to look at or to compare
+with the ones a test writes to $IMAGE_DUMP_DIR.
 """
 
 from __future__ import annotations
@@ -26,19 +31,25 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TEXT_BASE = 0x80010000
 SCRIPT_BASE = 0x80080000
 RESULT_BASE = 0x100000  # RAM offset
-MAX_OPERATIONS = (0x80100000 - SCRIPT_BASE) // 16 - 1
+MAX_SCRIPT = 0x80100000 - SCRIPT_BASE - 16
+MAX_RESULTS = (0x1F0000 - RESULT_BASE) // 4
 DONE = 0x454E4F44
-CODES = {"end": 0, "w8": 1, "w16": 2, "w32": 3, "r8": 4, "r16": 5, "r32": 6, "wait": 7, "until": 8}
+CODES = {"end": 0, "w8": 1, "w16": 2, "w32": 3, "r8": 4, "r16": 5, "r32": 6, "wait": 7, "until": 8, "gp0": 9, "image": 10}
 READ = re.compile(
     r"^(?P<op>r8|r16|r32)\s+(?P<address>[0-9A-Fa-f]+)"
     r"(?:\s+mask\s+(?P<mask>[0-9A-Fa-f]+))?"
     r"(?:\s+within\s+(?P<within>[0-9A-Fa-f]+))?"
+    r"(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$"
+)
+IMAGE = re.compile(
+    r"^image\s+(?P<x>[0-9A-Fa-f]+)\s+(?P<y>[0-9A-Fa-f]+)\s+(?P<w>[0-9A-Fa-f]+)\s+(?P<h>[0-9A-Fa-f]+)"
     r"(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$"
 )
 
@@ -59,9 +70,9 @@ def build_player(work: Path) -> bytes:
     return binary.read_bytes()
 
 
-def parse(path: Path) -> tuple[list[str], list[tuple[int, int, int, int]], list[tuple[int, re.Match[str]]]]:
+def parse(path: Path) -> tuple[list[str], bytes, list[tuple[int, re.Match[str]]]]:
     lines = path.read_text().splitlines()
-    operations, reads = [], []
+    program, reads = b"", []
     for index, line in enumerate(lines):
         text = line.split("#", 1)[0].strip()
         if not text:
@@ -69,26 +80,45 @@ def parse(path: Path) -> tuple[list[str], list[tuple[int, int, int, int]], list[
         fields = text.split()
         try:
             if match := READ.match(text):
-                operations.append((CODES[match["op"]], int(match["address"], 16), 0, 0))
+                operation = (CODES[match["op"]], int(match["address"], 16), 0, 0)
+                reads.append((index, match))
+            elif match := IMAGE.match(text):
+                x, y, width, height = (int(match[name], 16) for name in "xywh")
+                operation = (CODES["image"], y << 16 | x, height << 16 | width, 0)
                 reads.append((index, match))
             elif fields[0] in ("w8", "w16", "w32") and len(fields) == 3:
-                operations.append((CODES[fields[0]], int(fields[1], 16), int(fields[2], 16), 0))
+                operation = (CODES[fields[0]], int(fields[1], 16), int(fields[2], 16), 0)
             elif fields[0] == "wait" and len(fields) == 2:
-                operations.append((CODES["wait"], 0, int(fields[1], 16), 0))
+                operation = (CODES["wait"], 0, int(fields[1], 16), 0)
             elif fields[0] == "until" and len(fields) == 4:
-                operations.append((CODES["until"], int(fields[1], 16), int(fields[3], 16), int(fields[2], 16)))
+                operation = (CODES["until"], int(fields[1], 16), int(fields[3], 16), int(fields[2], 16))
+            elif fields[0] == "gp0" and len(fields) > 1:
+                words = [int(field, 16) for field in fields[1:]]
+                operation = (CODES["gp0"], 0, len(words), 0, *words, *[0] * (-len(words) % 4))
             else:
                 raise ValueError
         except ValueError:
             sys.exit(f"{path}:{index + 1}: cannot read: {line}")
-    if len(operations) > MAX_OPERATIONS:
-        sys.exit(f"{path}: too many operations")
-    return lines, operations, reads
+        program += struct.pack(f"<{len(operation)}I", *operation)
+    if len(program) > MAX_SCRIPT or sum(result_words(match) for _, match in reads) > MAX_RESULTS:
+        sys.exit(f"{path}: too long; split it")
+    return lines, program, reads
 
 
-def executable(player: bytes, operations: list[tuple[int, int, int, int]]) -> bytes:
+def result_words(match: re.Match[str]) -> int:
+    return (int(match["w"], 16) * int(match["h"], 16) + 1) // 2 if match.re is IMAGE else 1
+
+
+def write_ppm(path: Path, width: int, pixels: bytes) -> None:
+    halves = struct.unpack(f"<{len(pixels) // 2}H", pixels)
+    rgb = bytes(channel for half in halves for channel in
+                ((half & 31) * 8 + (half >> 15), (half >> 5 & 31) * 8, (half >> 10 & 31) * 8))
+    path.write_bytes(b"P6 %d %d 255\n" % (width, len(halves) // width) + rgb)
+
+
+def executable(player: bytes, script: bytes) -> bytes:
     body = player.ljust(SCRIPT_BASE - TEXT_BASE, b"\0")
-    body += b"".join(struct.pack("<4I", *operation) for operation in operations) + bytes(16)
+    body += script + bytes(16)
     body += bytes(-len(body) % 0x800)
     header = bytearray(0x800)
     header[:8] = b"PS-X EXE"
@@ -98,10 +128,11 @@ def executable(player: bytes, operations: list[tuple[int, int, int, int]]) -> by
     return bytes(header) + body
 
 
-def record(path: Path, runner: Path, player: bytes, work: Path, check: bool) -> bool:
-    lines, operations, reads = parse(path)
+def record(path: Path, runner: Path, player: bytes, work: Path, check: bool,
+           dump: Path | None) -> bool:
+    lines, script, reads = parse(path)
     program = work / (path.stem + ".exe")
-    program.write_bytes(executable(player, operations))
+    program.write_bytes(executable(player, script))
     output = work / path.stem
     run = subprocess.run(
         [str(runner), "--frames", "1800", "--until", f"{RESULT_BASE:#x}={DONE:#x}", "--output", str(output),
@@ -112,24 +143,33 @@ def record(path: Path, runner: Path, player: bytes, work: Path, check: bool) -> 
         sys.exit(f"{path}: Beetle did not finish the script\n{run.stdout}{run.stderr}")
     ram = (output / "ram.bin").read_bytes()
     count = struct.unpack_from("<I", ram, RESULT_BASE + 4)[0]
-    if count != len(reads):
-        sys.exit(f"{path}: {count} results for {len(reads)} reads")
+    if count != sum(result_words(match) for _, match in reads):
+        sys.exit(f"{path}: {count} results do not fit the {len(reads)} reads")
 
     changed = False
-    for result, (index, match) in enumerate(reads):
-        value = struct.unpack_from("<I", ram, RESULT_BASE + 8 + 4 * result)[0]
-        if match["mask"]:
-            value &= int(match["mask"], 16)
+    at = RESULT_BASE + 8
+    for index, match in reads:
+        within = 0
+        if match.re is IMAGE:
+            width, height = int(match["w"], 16), int(match["h"], 16)
+            pixels = ram[at : at + 2 * width * height]
+            value = zlib.crc32(pixels)
+            if dump:
+                write_ppm(dump / f"{path.stem}-{index + 1}.ppm", width, pixels)
+        else:
+            value = struct.unpack_from("<I", ram, at)[0] & int(match["mask"] or "FFFFFFFF", 16)
+            within = int(match["within"] or "0", 16)
+        at += 4 * result_words(match)
         if match["value"] is not None:
             old = int(match["value"], 16)
-            if abs(old - value) <= int(match["within"] or "0", 16):
+            if abs(old - value) <= within:
                 continue  # as good as before: keep the file as it is
             if check:
                 print(f"{path}:{index + 1}: recorded {old:X}, now {value:X}")
         changed = True
-        width = {"r8": 2, "r16": 4, "r32": 8}[match["op"]]
+        digits = 8 if match.re is IMAGE else {"r8": 2, "r16": 4, "r32": 8}[match["op"]]
         code, hash_, comment = lines[index].partition("#")
-        lines[index] = f"{code.split('=')[0].rstrip()} = {value:0{width}X}" + (f"  {hash_}{comment}" if hash_ else "")
+        lines[index] = f"{code.split('=')[0].rstrip()} = {value:0{digits}X}" + (f"  {hash_}{comment}" if hash_ else "")
     if changed and not check:
         path.write_text("\n".join(lines) + "\n")
     print(f"{path}: {len(reads)} reads, {'changed' if changed else 'unchanged'}")
@@ -141,11 +181,14 @@ def main() -> None:
     parser.add_argument("scripts", nargs="+", type=Path)
     parser.add_argument("--runner", required=True, type=Path, help="the beetle_run executable")
     parser.add_argument("--check", action="store_true", help="compare only; write nothing")
+    parser.add_argument("--dump", type=Path, help="write the images to this folder")
     arguments = parser.parse_args()
+    if arguments.dump:
+        arguments.dump.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         player = build_player(work)
-        changed = [record(path, arguments.runner.resolve(), player, work, arguments.check)
+        changed = [record(path, arguments.runner.resolve(), player, work, arguments.check, arguments.dump)
                    for path in arguments.scripts]
     if arguments.check and any(changed):
         sys.exit(1)

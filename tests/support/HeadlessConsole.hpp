@@ -9,6 +9,7 @@ class HeadlessConsole final : public PlaystationEnvironment {
         const auto guard = scheduler().lock();
         videoTiming().reset(standard);
         timers().reset();
+        gpu().reset(standard);
     }
 
     void advance(Scheduler::Cycles cycles) {

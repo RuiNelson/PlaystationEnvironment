@@ -7,12 +7,13 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Stage 1 is done.** The base library builds and its tests pass, in the shared
-and static variants and under the address and thread sanitizers. There is no
-window, picture or sound yet: those start with stage 2.
+**Stages 1 and 2 are done.** The library opens a window and draws. All tests
+pass in the shared and static variants and under the address and thread
+sanitizers. Only this Mac has been tried, not Linux or Windows. There is no
+sound, input or GTE yet.
 
 - [x] 1. Base, and the Beetle PSX tool
-- [ ] 2. GPU
+- [x] 2. GPU
 - [ ] 3. GTE, CPU state and BIOS core
 - [ ] 4. Pads
 - [ ] 5. SPU
@@ -24,16 +25,19 @@ window, picture or sound yet: those start with stage 2.
 
 ### Where to resume
 
-Stage 2, the GPU. What stage 1 left for it:
+Stage 3: the GTE, CPU state, the BIOS core and the test interpreter. The
+interpreter will be the first thing to run the PSn00bSDK examples on this
+library, and so the first whole-program check of stages 1 and 2.
 
-- `boot()` pumps SDL events but opens no window. The hotkeys (Ctrl+F, Q, R, P, S
-  and Alt) are still to be brought over from MDE, with the window.
-- `VideoTiming::setMode()` takes the display mode; only tests call it so far.
-- `DMA::setDevice()` connects the GPU channel.
-- `Scheduler::hold()` is how remote lockstep will stop the clock, and one way for
-  the display-synchronised modes to pace it.
-- The register scripts take single accesses. GPU command lists and reading VRAM
-  back will need bulk operations in `tools/beetle/player` and `record.py`.
+Left from stage 2:
+
+- The GPU never reports being busy drawing, and the texture cache is not
+  modelled.
+- Which lines interlaced drawing skips follows psx-spx. It was not compared with
+  Beetle, because the field a recording starts in is not fixed.
+- Alt/Option hotkeys work from the keyboard. The gamepad half comes with stage 4.
+- To look at the window: `build/playstation_environment_window_demo` (its options
+  are at the top of `tests/manual/window_demo.cpp`).
 
 ## Goal
 
@@ -95,8 +99,19 @@ disc image.
 - a counter sets its "reached" flag, and interrupts, also when a register write
   makes it equal to its target. Writing the value arms a one-shot again.
 
-Beetle and psx-spx disagree on I_MASK bits 11-15; the library follows psx-spx,
-where they are always zero.
+- a triangle's colours and texture coordinates are worked out from its leftmost
+  corner. If the first and third share that column it is the first; if two
+  neighbours do, the later one;
+- a rectangle is drawn in pairs of pixels. The second takes the texel after the
+  first one's, or the same one at the end of a texture cache line, which shows
+  when the first texel is odd.
+
+The rasteriser matched Beetle pixel for pixel on 1240 pictures of random
+primitives, besides those the tests keep.
+
+Where Beetle and psx-spx disagree, the library follows psx-spx: I_MASK bits 11-15
+are always zero, GPUSTAT bit 25 follows bit 27 in DMA direction 3, and GP1(10h)
+indices repeat every 16.
 
 ## Source to reuse
 

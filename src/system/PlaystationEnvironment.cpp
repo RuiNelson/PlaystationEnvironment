@@ -5,18 +5,24 @@
 
 #include "system/PlaystationEnvironment.hpp"
 
+#include "system/graphics/Capture.hpp"
 #include "util/Logger.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 
-PlaystationEnvironment::PlaystationEnvironment()
+PlaystationEnvironment::PlaystationEnvironment(Display::Synchronization synchronization, Display::Scaling scaling)
     : memory_(scheduler_), videoTiming_(scheduler_), timers_(scheduler_, videoTiming_, interrupts_),
-      dma_(scheduler_, memory_, interrupts_) {
+      dma_(scheduler_, memory_, interrupts_), gpu_(videoTiming_, interrupts_),
+      display_(scheduler_, synchronization, scaling) {
     memory_.mapDevice(InterruptController::kBase, InterruptController::kSize, interrupts_);
     memory_.mapDevice(Timers::kBase, Timers::kSize, timers_);
     memory_.mapDevice(DMA::kBase, DMA::kSize, dma_);
+    memory_.mapDevice(GPU::kBase, GPU::kSize, gpu_);
+    dma_.setDevice(DMA::Channel::GPU, &gpu_);
     // A register access shows that the CPU thread is not stopped at VBlank.
     memory_.setAccessHook([this] { scheduler_.release(Scheduler::HoldInterrupt); });
     interrupts_.setPendingHandler([this] { wakeCPU(); });
@@ -36,6 +42,9 @@ void PlaystationEnvironment::boot() {
     restartRequested_.store(false, std::memory_order_release);
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         Logger::log("[PSE] no video: %s", SDL_GetError());
+    else if (display_.open(windowTitle_) && startFullscreen_)
+        display_.setFullscreen(true);
+    bool cursorWasVisible = true;
     bootRunning_.store(true, std::memory_order_release);
     powerOn(false);
 
@@ -51,8 +60,21 @@ void PlaystationEnvironment::boot() {
         std::uint64_t           quitAt      = 0;
         while (!cpuDone_.load(std::memory_order_acquire)) {
             SDL_Event event;
-            if (SDL_WaitEventTimeout(&event, 2) && event.type == SDL_EVENT_QUIT)
-                quit();
+            if (SDL_WaitEventTimeout(&event, 2)) {
+                switch (event.type) {
+                    case SDL_EVENT_QUIT:     quit(); break;
+                    case SDL_EVENT_KEY_DOWN: handleKey(event.key); break;
+                    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+                        cursorWasVisible = SDL_CursorVisible();
+                        SDL_HideCursor();
+                        break;
+                    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                        if (cursorWasVisible)
+                            SDL_ShowCursor();
+                        break;
+                    default: break;
+                }
+            }
             if (!shouldQuit())
                 continue;
             if (quitAt == 0)
@@ -84,6 +106,9 @@ void PlaystationEnvironment::boot() {
     }
 
     powerOff();
+    display_.close();
+    if (cursorWasVisible)
+        SDL_ShowCursor();
     {
         const std::lock_guard guard(restartMutex_);
         bootRunning_.store(false, std::memory_order_release);
@@ -108,16 +133,61 @@ void PlaystationEnvironment::powerOn(bool isRestart) {
         videoTiming_.reset(videoStandard_);
         timers_.reset();
         dma_.reset();
+        gpu_.reset(videoStandard_);
         interrupts_.setMask(interruptBit(Interrupt::VBlank));
     }
     attention_.store(false, std::memory_order_release);
     handlingInterrupts_ = false;
     onPowerOn();
+    updateSpeed();
     scheduler_.start();
 }
 
 void PlaystationEnvironment::powerOff() {
     scheduler_.stop();
+}
+
+void PlaystationEnvironment::handleKey(const SDL_KeyboardEvent &key) {
+    if (key.repeat)
+        return;
+    /// The first PREFIX_NNN.png that does not exist yet.
+    const auto save = [](Image image, const char *prefix) {
+        char path[64];
+        for (int number = 0; number < 1000; ++number) {
+            std::snprintf(path, sizeof path, "%s_%03d.png", prefix, number);
+            if (!std::filesystem::exists(path)) {
+                image.printToPNG(path);
+                Logger::log("[capture] %s", path);
+                return;
+            }
+        }
+    };
+    if ((key.mod & SDL_KMOD_CTRL) != 0) {
+        switch (key.key) {
+#ifndef __PROSPERO__ // the console's one output is always fullscreen
+            case SDLK_F: display_.setFullscreen(!display_.fullscreen()); return;
+#endif
+            case SDLK_Q: quit(); return;
+            default: break;
+        }
+        if (!debugUtilities_)
+            return;
+        switch (key.key) {
+            case SDLK_R: requestRestart(); break;
+            case SDLK_P: save(pictureImage(display_.shown()), "screenshot"); break;
+            case SDLK_S: {
+                const Image image = [this] {
+                    const auto guard = scheduler_.lock();
+                    return vramImage(gpu_);
+                }();
+                save(image, "vram");
+                break;
+            }
+            default: break;
+        }
+    } else if (debugUtilities_ && (key.mod & SDL_KMOD_ALT) != 0 && key.key != SDLK_LALT && key.key != SDLK_RALT) {
+        handleOptionHotkey(OptionHotkeyCode{.source = OptionHotkeyCode::Source::Keyboard, .keyboardKey = key.key});
+    }
 }
 
 void PlaystationEnvironment::quit() {
@@ -192,6 +262,25 @@ void PlaystationEnvironment::onVBlank() {
     interrupts_.raise(Interrupt::VBlank);
     // Also when the last one is still pending: the clock is held again.
     wakeCPU();
+    updateSpeed();
+    display_.submit(gpu_);
+    if (debugLog_.load(std::memory_order_relaxed) && SDL_GetTicksNS() >= nextLogNS_)
+        logStatus();
+}
+
+void PlaystationEnvironment::updateSpeed() {
+    const bool timer = display_.synchronization() == Display::InternalTimer;
+    scheduler_.setSpeed(timer ? turbo_.load(std::memory_order_relaxed) : display_.clockFactor(videoTiming_.frameRate()));
+}
+
+void PlaystationEnvironment::logStatus() {
+    nextLogNS_                  = SDL_GetTicksNS() + 1'000'000'000;
+    const GPU::DisplayArea area = gpu_.displayArea();
+    Logger::log("[PSE] t=%llus frame=%llu I_STAT=%03X I_MASK=%03X GPUSTAT=%08X display=%u,%u %ux%u%s",
+                static_cast<unsigned long long>(gameUptimeMilliseconds() / 1000),
+                static_cast<unsigned long long>(gameUptimeFrames()), static_cast<unsigned>(interrupts_.status()),
+                static_cast<unsigned>(interrupts_.mask()), static_cast<unsigned>(gpu_.status()), area.x, area.y,
+                area.width, area.height, area.enabled ? "" : " off");
 }
 
 bool PlaystationEnvironment::attend() {

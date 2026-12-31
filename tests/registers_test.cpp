@@ -1,10 +1,18 @@
-// The hardware against the register scripts recorded on Beetle PSX.
+// The hardware against the register scripts recorded on Beetle PSX, or against
+// the scripts given as arguments.
 
 #include "support/RegisterScript.hpp"
 
-int main() {
+int main(int argc, char **argv) {
     int failures = 0;
-    for (const char *name : {"memory", "interrupts", "dma", "timers"}) {
+    for (int i = 1; i < argc; ++i) {
+        HeadlessConsole console;
+        failures += replayRegisterScript(console, argv[i]);
+    }
+    if (argc > 1)
+        return failures == 0 ? 0 : 1;
+    for (const char *name : {"memory", "interrupts", "dma", "timers", "gpu", "gpu_flat", "gpu_shaded", "gpu_upright",
+                             "gpu_textured", "gpu_windows", "gpu_rectangles", "gpu_lines", "gpu_blending", "gpu_copies"}) {
         HeadlessConsole console;
         failures += replayRegisterScript(console, std::string(TEST_VECTORS_DIR "/") + name + ".regs");
     }

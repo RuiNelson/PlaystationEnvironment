@@ -3,6 +3,8 @@
 #include "data_types.hpp"
 #include "system/cpu/Executable.hpp"
 #include "system/cpu/InterruptController.hpp"
+#include "system/graphics/Display.hpp"
+#include "system/graphics/GPU.hpp"
 #include "system/memory/DMA.hpp"
 #include "system/memory/SystemMemory.hpp"
 #include "system/timing/Scheduler.hpp"
@@ -43,7 +45,8 @@
  *
  * ## Threads
  *
- *  - boot() pumps SDL events on the calling (main) thread until run() returns.
+ *  - boot() opens the window, pumps SDL events and shows the pictures on the
+ *    calling (main) thread until run() returns.
  *  - run(), vSync() and onInterrupt() execute on the **CPU thread**.
  *  - The **hardware thread** (Scheduler) keeps the clock and raises interrupts.
  *
@@ -52,7 +55,8 @@
  * An interrupt is handled when the CPU thread calls pace() or
  * waitForInterrupt(), if I_MASK lets it through. At power-on, as the BIOS
  * leaves it, only VBlank is let through; enable the others in I_MASK
- * (1F801074h). A loop that waits for something in RAM must call pace(), or the
+ * (1F801074h). The display is off, as after a GPU reset, until the game turns
+ * it on with GP1(03h). A loop that waits for something in RAM must call pace(), or the
  * interrupt that would change it is never handled.
  *
  * The console's clock stops at each VBlank until the CPU thread handles it,
@@ -61,7 +65,8 @@
  */
 class PlaystationEnvironment {
     public:
-    PlaystationEnvironment();
+    explicit PlaystationEnvironment(Display::Synchronization synchronization = Display::InternalTimer,
+                                    Display::Scaling         scaling         = Display::Integer);
     virtual ~PlaystationEnvironment();
 
     PlaystationEnvironment(const PlaystationEnvironment &)            = delete;
@@ -98,10 +103,41 @@ class PlaystationEnvironment {
         return videoStandard_;
     }
 
-    /// Runs the console's clock this many times faster (host-only); 1 is normal.
+    // ── Host-only settings ───────────────────────────────────────────────────
+
+    /// Runs the console's clock this many times faster; 1 is normal. Only with
+    /// Display::InternalTimer, since otherwise the display sets the pace.
     void setTurboMultiplier(std::uint32_t multiplier) {
-        scheduler_.setSpeed(multiplier);
+        turbo_.store(multiplier == 0 ? 1 : multiplier, std::memory_order_relaxed);
     }
+    /// The window's title. Call before boot().
+    void setWindowTitle(const std::string &title) {
+        windowTitle_ = title;
+    }
+    /// Starts boot() in fullscreen.
+    void setStartFullscreen(bool enabled) {
+        startFullscreen_ = enabled;
+    }
+    /// The restart, capture and Alt/Option hotkeys, on by default. Ctrl+F for
+    /// fullscreen and Ctrl+Q to quit always work. Call before boot().
+    void setDebugUtilities(bool enabled) {
+        debugUtilities_ = enabled;
+    }
+    /// Logs a line about the console once a second.
+    void setDebugLog(bool enabled) {
+        debugLog_.store(enabled, std::memory_order_relaxed);
+    }
+
+    /// Input for handleOptionHotkey(). Keyboard and gamepad have fields of their
+    /// own, so that their numbers cannot be confused.
+    struct OptionHotkeyCode {
+        enum class Source : std::uint8_t { Keyboard, Gamepad };
+
+        Source            source        = Source::Keyboard;
+        SDL_Keycode       keyboardKey   = SDLK_UNKNOWN;
+        SDL_GamepadButton gamepadButton = SDL_GAMEPAD_BUTTON_INVALID;
+        SDL_JoystickID    gamepadId     = 0;
+    };
 
     // ── Subsystems ───────────────────────────────────────────────────────────
     SystemMemory &memory() {
@@ -121,6 +157,12 @@ class PlaystationEnvironment {
     }
     DMA &dma() {
         return dma_;
+    }
+    GPU &gpu() {
+        return gpu_;
+    }
+    Display &display() {
+        return display_;
     }
 
     protected:
@@ -154,6 +196,12 @@ class PlaystationEnvironment {
     virtual void onReset() {
     }
 
+    /// A key pressed with Alt/Option held, for debugging. Called on the main
+    /// thread, so guard what it shares with the CPU thread.
+    virtual void handleOptionHotkey(OptionHotkeyCode code) {
+        (void)code;
+    }
+
     /// Handles what is pending. Cheap when nothing is: call it from any loop,
     /// and in recompiled code at branches.
     void pace() {
@@ -175,6 +223,9 @@ class PlaystationEnvironment {
     void powerOn(bool isRestart);
     void powerOff();
     void onVBlank();
+    void updateSpeed();
+    void logStatus();
+    void handleKey(const SDL_KeyboardEvent &key);
     bool attend();
     void throwIfRestartRequested() const {
         if (restartRequested_.load(std::memory_order_acquire))
@@ -192,8 +243,16 @@ class PlaystationEnvironment {
     VideoTiming         videoTiming_;
     Timers              timers_;
     DMA                 dma_;
+    GPU                 gpu_;
+    Display             display_;
 
-    VideoStandard videoStandard_ = VideoStandard::NTSC;
+    VideoStandard              videoStandard_ = VideoStandard::NTSC;
+    std::atomic<std::uint32_t> turbo_{1};
+    std::string                windowTitle_     = "PlayStation";
+    bool                       startFullscreen_ = false;
+    bool                       debugUtilities_  = true;
+    std::atomic<bool>          debugLog_{false};
+    std::uint64_t              nextLogNS_ = 0;
 
     SDL_Thread       *cpuThread_ = nullptr;
     std::atomic<bool> cpuDone_{false};

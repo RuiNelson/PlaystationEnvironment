@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -217,6 +218,58 @@ void quitting() {
     other.join();
 }
 
+/// Keys as SDL would deliver them: captures, the debug hook, restart and quit.
+class Keys final : public PlaystationEnvironment {
+    public:
+    std::atomic<int> runs{0};
+    std::atomic<int> hotkeys{0};
+
+    protected:
+    void run() override {
+        const auto until = [this](const auto &condition) {
+            while (!condition())
+                waitForInterrupt();
+        };
+        if (++runs == 1) {
+            waitForInterrupt();
+            waitForInterrupt();
+            press(SDLK_P, SDL_KMOD_LCTRL);
+            press(SDLK_S, SDL_KMOD_LCTRL);
+            until([] { return std::filesystem::exists("screenshot_000.png") && std::filesystem::exists("vram_000.png"); });
+            press(SDLK_X, SDL_KMOD_LALT);
+            until([this] { return hotkeys == 1; });
+            press(SDLK_R, SDL_KMOD_LCTRL);
+            until([] { return false; });
+        }
+        press(SDLK_Q, SDL_KMOD_LCTRL);
+        until([this] { return shouldQuit(); });
+    }
+    void handleOptionHotkey(OptionHotkeyCode code) override {
+        CHECK(code.source == OptionHotkeyCode::Source::Keyboard);
+        CHECK(code.keyboardKey == SDLK_X);
+        ++hotkeys;
+    }
+
+    private:
+    static void press(SDL_Keycode key, SDL_Keymod modifier) {
+        SDL_Event event{};
+        event.type    = SDL_EVENT_KEY_DOWN;
+        event.key.key = key;
+        event.key.mod = modifier;
+        CHECK(SDL_PushEvent(&event));
+    }
+};
+
+void hotkeys() {
+    std::filesystem::remove("screenshot_000.png");
+    std::filesystem::remove("vram_000.png");
+    Keys game;
+    game.boot();
+    CHECK_EQUAL(game.runs.load(), 2);
+    CHECK_EQUAL(game.hotkeys.load(), 1);
+    CHECK(std::filesystem::file_size("vram_000.png") > 100);
+}
+
 } // namespace
 
 int main() {
@@ -231,4 +284,5 @@ int main() {
     Masked{}.boot();
     restart();
     quitting();
+    hotkeys();
 }

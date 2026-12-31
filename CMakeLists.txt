@@ -131,6 +131,16 @@ file(GLOB_RECURSE PLAYSTATION_ENVIRONMENT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
 )
 
+# macOS presents through Metal directly.
+if(APPLE)
+    enable_language(OBJCXX)
+    set(PLAYSTATION_ENVIRONMENT_METAL_SOURCE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/system/graphics/PresenterMetal.mm")
+    set_source_files_properties(${PLAYSTATION_ENVIRONMENT_METAL_SOURCE} PROPERTIES
+        COMPILE_OPTIONS "-fobjc-arc")
+    list(APPEND PLAYSTATION_ENVIRONMENT_SOURCES ${PLAYSTATION_ENVIRONMENT_METAL_SOURCE})
+endif()
+
 if(PLAYSTATION_ENVIRONMENT_BUILD_SHARED)
     add_library(PlaystationEnvironment SHARED ${PLAYSTATION_ENVIRONMENT_SOURCES})
     set_target_properties(PlaystationEnvironment PROPERTIES
@@ -176,6 +186,10 @@ target_link_libraries(PlaystationEnvironment PRIVATE Threads::Threads)
 if(WIN32)
     target_link_libraries(PlaystationEnvironment PRIVATE ws2_32)
 endif()
+if(APPLE)
+    target_link_libraries(PlaystationEnvironment PRIVATE
+        "-framework Metal" "-weak_framework MetalFX" "-framework QuartzCore" "-framework Foundation")
+endif()
 if(PLAYSTATION_ENVIRONMENT_BUILD_SHARED)
     target_link_libraries(PlaystationEnvironment PRIVATE
         yaml-cpp::yaml-cpp
@@ -200,7 +214,10 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         target_link_libraries(${target} PRIVATE PlaystationEnvironment)
         target_compile_definitions(${target} PRIVATE
             TEST_VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors")
-        add_test(NAME ${target} COMMAND ${target})
+        # Captures go to a folder of the test's own.
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}_files")
+        add_test(NAME ${target} COMMAND ${target}
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}_files")
         set_tests_properties(${target} PROPERTIES
             TIMEOUT 60
             ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
@@ -212,5 +229,11 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     playstation_environment_test(registers)
     playstation_environment_test(dma)
     playstation_environment_test(timers)
+    playstation_environment_test(gpu)
     playstation_environment_test(environment)
+
+    # Opens a real window: run it by hand to check presenting, filters and
+    # hotkeys. See the top of the file.
+    add_executable(playstation_environment_window_demo tests/manual/window_demo.cpp)
+    target_link_libraries(playstation_environment_window_demo PRIVATE PlaystationEnvironment)
 endif()

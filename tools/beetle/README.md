@@ -46,6 +46,21 @@ or in `~/.local/mipsel-none-elf/bin`.
 python3 tools/beetle/record.py --runner build-beetle/beetle_run tests/vectors/*.regs
 ```
 
+The drawing scripts, `gpu_*.regs`, are written by `generate_gpu.py`: random
+primitives, the same ones every time. To check more than the tests keep, give it
+a seed and a temporary folder, record the result, and pass the files to the
+registers test:
+
+```bash
+mkdir -p /tmp/fuzz
+python3 tools/beetle/generate_gpu.py /tmp/fuzz 42
+python3 tools/beetle/record.py --runner build-beetle/beetle_run /tmp/fuzz/*.regs
+build/playstation_environment_registers_test /tmp/fuzz/*.regs
+```
+
+`record.py --dump DIR` writes Beetle's pictures out, and the test writes its own
+to `$IMAGE_DUMP_DIR`.
+
 The format is described at the top of `record.py`. `--check` compares without
 writing. Reads that depend on exact timing carry a tolerance (`within`): the
 player on the PS1 side spends some 40 cycles on each operation.

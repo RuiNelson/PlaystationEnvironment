@@ -70,6 +70,7 @@ class Scheduler {
     enum Hold : std::uint32_t {
         HoldInterrupt = 1u << 0, ///< VBlank has not been noticed by the CPU thread yet
         HoldLockstep  = 1u << 1, ///< remote control steps frame by frame
+        HoldDisplay   = 1u << 2, ///< the picture has to be on screen first (Display's VSync modes)
     };
 
     Scheduler() = default;
@@ -107,8 +108,8 @@ class Scheduler {
         return (holds_.load(std::memory_order_acquire) & reason) != 0;
     }
 
-    /// How many times faster than the console the clock runs; at least 1.
-    void setSpeed(std::uint32_t multiplier);
+    /// How many times faster than the console the clock runs.
+    void setSpeed(double multiplier);
 
     /// Starts the hardware thread. No effect while running.
     void start();
@@ -129,6 +130,10 @@ class Scheduler {
     /// A host stall longer than this (two frames) is dropped, not caught up with.
     static constexpr Cycles kLongestLag = kClockHz / 30;
 
+    /// kLongestLag, or part of it, at the current speed.
+    Cycles lag(double part) const {
+        return static_cast<Cycles>(static_cast<double>(kLongestLag) * part * speed_);
+    }
     Cycles                clockTime() const;
     void                  anchor();
     HostClock::time_point hostTime(Cycles at) const;
@@ -155,5 +160,5 @@ class Scheduler {
     Cycles                time_       = 0;
     Cycles                anchorTime_ = 0; ///< the clock was here
     HostClock::time_point anchorHost_{};   ///< at this host time
-    std::uint32_t         speed_ = 1;
+    double                speed_ = 1;
 };

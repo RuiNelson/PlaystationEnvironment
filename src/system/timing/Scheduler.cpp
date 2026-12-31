@@ -43,14 +43,14 @@ void Scheduler::anchor() {
 Scheduler::Cycles Scheduler::clockTime() const {
     using Seconds         = std::chrono::duration<double>;
     const double elapsed  = std::chrono::duration_cast<Seconds>(HostClock::now() - anchorHost_).count();
-    return anchorTime_ + static_cast<Cycles>(elapsed * static_cast<double>(kClockHz * speed_));
+    return anchorTime_ + static_cast<Cycles>(elapsed * static_cast<double>(kClockHz) * speed_);
 }
 
 Scheduler::HostClock::time_point Scheduler::hostTime(Cycles at) const {
     if (at <= anchorTime_)
         return anchorHost_;
     const std::chrono::duration<double> after(static_cast<double>(at - anchorTime_) /
-                                              static_cast<double>(kClockHz * speed_));
+                                              (static_cast<double>(kClockHz) * speed_));
     // Rounded up, so that the event is due once this time has come.
     return anchorHost_ + std::chrono::ceil<HostClock::duration>(after);
 }
@@ -77,7 +77,7 @@ void Scheduler::sync() {
     if (!running_ || inEvent_ || holds_.load(std::memory_order_relaxed) != 0)
         return;
     Cycles target = clockTime();
-    if (target > time_ + kLongestLag * speed_) {
+    if (target > time_ + lag(1)) {
         anchor();
         target = time_;
     }
@@ -95,20 +95,24 @@ void Scheduler::hold(Hold reason) {
 
 void Scheduler::release(Hold reason) {
     const auto before = holds_.fetch_and(~std::uint32_t{reason}, std::memory_order_acq_rel);
+    if ((before & reason) != 0 && reason == HoldDisplay)
+        anchor(); // the display sets the pace: time starts again from here
     if (before != reason || !running_)
         return; // was not held for this, or still is for something else
     // A short hold is made up for, which keeps the frame rate exact: the CPU
     // thread always takes a moment to notice VBlank. A long one is left out.
-    if (clockTime() > time_ + kLongestLag / 2 * speed_)
+    if (clockTime() > time_ + lag(0.5))
         anchor();
     changes_.fetch_add(1, std::memory_order_release);
     wake_.notify_all();
 }
 
-void Scheduler::setSpeed(std::uint32_t multiplier) {
+void Scheduler::setSpeed(double multiplier) {
     const auto guard = lock();
+    if (multiplier == speed_ || multiplier <= 0)
+        return;
     sync();
-    speed_ = std::max(multiplier, 1u);
+    speed_ = multiplier;
     if (running_) {
         anchor();
         changes_.fetch_add(1, std::memory_order_release);

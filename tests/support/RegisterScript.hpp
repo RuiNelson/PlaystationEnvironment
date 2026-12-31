@@ -8,10 +8,33 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
+
+inline p_word crc32Of(const std::vector<p_half> &pixels) {
+    p_word crc = ~p_word{0};
+    for (const p_half pixel : pixels) {
+        for (const p_word byte : {pixel & 0xFFu, p_word{pixel} >> 8}) {
+            crc ^= byte;
+            for (int bit = 0; bit < 8; ++bit)
+                crc = crc >> 1 ^ ((crc & 1) != 0 ? 0xEDB88320u : 0u);
+        }
+    }
+    return ~crc;
+}
+
+/// The colours record.py --dump uses, so that the two can be compared.
+inline void writePPM(const std::string &path, p_word width, const std::vector<p_half> &pixels) {
+    std::ofstream out(path, std::ios::binary);
+    out << "P6 " << width << ' ' << pixels.size() / width << " 255\n";
+    for (const p_half pixel : pixels)
+        for (const int channel : {(pixel & 31) * 8 + (pixel >> 15), (pixel >> 5 & 31) * 8, (pixel >> 10 & 31) * 8})
+            out.put(static_cast<char>(channel));
+}
 
 /**
  * Replays a register script (tools/beetle/record.py describes the format) and
- * compares every read with what Beetle PSX gave. Returns how many differ.
+ * compares every read with what Beetle PSX gave. Returns how many differ. With
+ * IMAGE_DUMP_DIR set in the environment, images are written there.
  */
 inline int replayRegisterScript(PlaystationEnvironment &console, const std::string &path) {
     // About what the player on the PS1 side spends on an operation.
@@ -45,6 +68,36 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
             Scheduler::Cycles cycles = 0;
             text >> cycles;
             advance(cycles);
+            continue;
+        }
+        if (name == "gp0") {
+            for (p_word word = 0; text >> word;)
+                memory.writeWord(0x1F801810, word);
+            continue;
+        }
+        if (name == "image") {
+            p_word      x = 0, y = 0, width = 0, height = 0, expected = 0;
+            std::string equals;
+            text >> x >> y >> width >> height >> equals >> expected;
+            memory.writeWord(0x1F801810, 0xC0000000);
+            memory.writeWord(0x1F801810, y << 16 | x);
+            memory.writeWord(0x1F801810, height << 16 | width);
+            std::vector<p_half> pixels;
+            while (pixels.size() < std::size_t{width} * height) {
+                const p_word pair = memory.readWord(0x1F801810);
+                pixels.push_back(static_cast<p_half>(pair));
+                pixels.push_back(static_cast<p_half>(pair >> 16));
+            }
+            if (const char *folder = std::getenv("IMAGE_DUMP_DIR")) {
+                const auto slash = path.rfind('/') + 1;
+                writePPM(std::string(folder) + '/' + path.substr(slash, path.rfind('.') - slash) + '-' +
+                             std::to_string(number) + ".ppm",
+                         width, pixels);
+            }
+            if (!text || crc32Of(pixels) != expected) {
+                std::fprintf(stderr, "%s:%d: the image differs from Beetle's\n", path.c_str(), number);
+                ++failures;
+            }
             continue;
         }
         p_word address = 0;
