@@ -7,10 +7,11 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Planning is finished. No code has been written, and nothing has been built or
-tested.** The repository holds only `README.md`, `.gitignore` and this file.
+**Stage 1 is done.** The base library builds and its tests pass, in the shared
+and static variants and under the address and thread sanitizers. There is no
+window, picture or sound yet: those start with stage 2.
 
-- [ ] 1. Base, and the Beetle PSX tool
+- [x] 1. Base, and the Beetle PSX tool
 - [ ] 2. GPU
 - [ ] 3. GTE, CPU state and BIOS core
 - [ ] 4. Pads
@@ -23,13 +24,16 @@ tested.** The repository holds only `README.md`, `.gitignore` and this file.
 
 ### Where to resume
 
-Stage 1. Start with the two things that have not been tried yet, because every
-later stage relies on them:
+Stage 2, the GPU. What stage 1 left for it:
 
-1. build Beetle PSX, unmodified, on this Mac;
-2. build the PSn00bSDK examples.
-
-If either fails, settle that before writing the library.
+- `boot()` pumps SDL events but opens no window. The hotkeys (Ctrl+F, Q, R, P, S
+  and Alt) are still to be brought over from MDE, with the window.
+- `VideoTiming::setMode()` takes the display mode; only tests call it so far.
+- `DMA::setDevice()` connects the GPU channel.
+- `Scheduler::hold()` is how remote lockstep will stop the clock, and one way for
+  the display-synchronised modes to pace it.
+- The register scripts take single accesses. GPU command lists and reading VRAM
+  back will need bulk operations in `tools/beetle/player` and `record.py`.
 
 ## Goal
 
@@ -65,14 +69,34 @@ Working rules:
 `mipsel-none-elf-gcc` 15.2.0 in `~/.local/mipsel-none-elf`, and PSn00bSDK with
 its examples in `~/.local/psn00bsdk`.
 
-**Beetle PSX** was looked at online, at commit
-`bbd539021cb31ae4dacd02788d1c45e9732583c7`:
+**Beetle PSX** is pinned at commit `bbd539021cb31ae4dacd02788d1c45e9732583c7`
+and builds unmodified on this Mac in a few seconds:
 
 - the licence is GPL-2.0;
 - it has a built-in OpenBIOS, chosen with the `override_bios` core option set to
   `openbios`, so no Sony BIOS file is needed;
 - it loads PS-X EXE files directly, and `skip_bios` is a core option;
-- it exposes main RAM and the scratchpad to a libretro frontend, but not VRAM.
+- it exposes main RAM and the scratchpad to a libretro frontend, but not VRAM;
+- its EXE loader takes a stack pointer of 0 in the header literally, which
+  crashes every PSn00bSDK program. `beetle_run` loads a corrected copy;
+- its EXE loader sits in expansion region 1, which therefore reads as zero.
+
+**PSn00bSDK examples:** all nine that the plan relies on build. Eight were run on
+Beetle and show the right picture; `cdrom/cdxa` was only built, since it needs a
+disc image.
+
+**Hardware details that Beetle settled** are in the comments of
+`tests/vectors/*.regs`. The less obvious ones:
+
+- a DMA channel started while DPCR has it off waits, and runs once it is on;
+- DICR keeps bits 0-5, 15 and 16-23, and raises the interrupt only when its
+  master flag goes up;
+- a root counter that resets at its target has a period of exactly the target;
+- a counter sets its "reached" flag, and interrupts, also when a register write
+  makes it equal to its target. Writing the value arms a one-shot again.
+
+Beetle and psx-spx disagree on I_MASK bits 11-15; the library follows psx-spx,
+where they are always zero.
 
 ## Source to reuse
 
@@ -134,9 +158,12 @@ locks.
 interrupts at set moments, so one `Scheduler` thread runs a 33.8688 MHz clock
 and an event queue.
 
-- The clock follows host time, turbo and the 50/60 Hz region.
-- It waits at VBlank until the CPU thread has taken an enabled interrupt, so a
-  breakpoint freezes the console.
+- The clock follows host time and turbo.
+- It waits at VBlank until the CPU thread handles the interrupt, calls `pace()` or
+  touches a hardware register, so a breakpoint freezes the console and a program
+  with interrupts off does not.
+- Due events are carried out by the hardware thread, or by the CPU thread when it
+  touches a register first. One lock covers all hardware.
 - Tests drive it by hand (`advance(cycles)`), with no thread or display.
 
 **GPU:** GP0 commands draw immediately into 1024×512 VRAM on the thread that

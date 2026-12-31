@@ -1,0 +1,216 @@
+#pragma once
+
+#include "data_types.hpp"
+#include "system/cpu/Executable.hpp"
+#include "system/cpu/InterruptController.hpp"
+#include "system/memory/DMA.hpp"
+#include "system/memory/SystemMemory.hpp"
+#include "system/timing/Scheduler.hpp"
+#include "system/timing/Timers.hpp"
+#include "system/timing/VideoTiming.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+
+/**
+ * @file PlaystationEnvironment.hpp
+ * @brief Root object that owns a PS1's hardware.
+ *
+ * The CPU is not emulated. Games are written as **subclasses** of this type and
+ * implement run(), which plays the part of the program on the disc.
+ *
+ * ```cpp
+ * class MyGame final : public PlaystationEnvironment {
+ *   protected:
+ *     void run() override {
+ *         while (!shouldQuit()) {
+ *             // ... one frame of game work ...
+ *             waitForInterrupt(); // returns after vSync()
+ *         }
+ *     }
+ *     void vSync() override { ... } // vertical blank
+ * };
+ *
+ * int main() { MyGame{}.boot(); }
+ * ```
+ *
+ * ## Threads
+ *
+ *  - boot() pumps SDL events on the calling (main) thread until run() returns.
+ *  - run(), vSync() and onInterrupt() execute on the **CPU thread**.
+ *  - The **hardware thread** (Scheduler) keeps the clock and raises interrupts.
+ *
+ * ## Interrupts
+ *
+ * An interrupt is handled when the CPU thread calls pace() or
+ * waitForInterrupt(), if I_MASK lets it through. At power-on, as the BIOS
+ * leaves it, only VBlank is let through; enable the others in I_MASK
+ * (1F801074h). A loop that waits for something in RAM must call pace(), or the
+ * interrupt that would change it is never handled.
+ *
+ * The console's clock stops at each VBlank until the CPU thread handles it,
+ * paces or touches a hardware register. Code stopped in a debugger therefore
+ * stops the console with it.
+ */
+class PlaystationEnvironment {
+    public:
+    PlaystationEnvironment();
+    virtual ~PlaystationEnvironment();
+
+    PlaystationEnvironment(const PlaystationEnvironment &)            = delete;
+    PlaystationEnvironment &operator=(const PlaystationEnvironment &) = delete;
+
+    /// Powers on, runs run() on the CPU thread and pumps SDL events on the
+    /// calling (main) thread. Blocks until run() returns.
+    void boot();
+
+    /// Asks for a cold restart and waits until the new run() has started. The
+    /// process stays. False if no game is running or time runs out. Not for the
+    /// main thread or the CPU thread.
+    bool restart(std::uint32_t timeoutMs = 5000);
+
+    /// Asks run() to end, as closing the window does. Any thread.
+    void quit();
+    /// True once the host wants to quit; run() should then return.
+    bool shouldQuit() const {
+        return quitRequested_.load(std::memory_order_acquire);
+    }
+
+    /// Host time and VBlanks since power-on or the last restart.
+    std::uint64_t gameUptimeMilliseconds() const;
+    std::uint64_t gameUptimeFrames() const {
+        return gameUptimeFrames_.load(std::memory_order_acquire);
+    }
+
+    /// The standard the console starts in. The game can change it through the
+    /// GPU's display mode. Call before boot().
+    void setVideoStandard(VideoStandard standard) {
+        videoStandard_ = standard;
+    }
+    VideoStandard videoStandard() const {
+        return videoStandard_;
+    }
+
+    /// Runs the console's clock this many times faster (host-only); 1 is normal.
+    void setTurboMultiplier(std::uint32_t multiplier) {
+        scheduler_.setSpeed(multiplier);
+    }
+
+    // ── Subsystems ───────────────────────────────────────────────────────────
+    SystemMemory &memory() {
+        return memory_;
+    }
+    Scheduler &scheduler() {
+        return scheduler_;
+    }
+    InterruptController &interrupts() {
+        return interrupts_;
+    }
+    VideoTiming &videoTiming() {
+        return videoTiming_;
+    }
+    Timers &timers() {
+        return timers_;
+    }
+    DMA &dma() {
+        return dma_;
+    }
+
+    protected:
+    /// The program. Runs on the CPU thread; its end is the end of boot().
+    virtual void run() = 0;
+
+    /// Vertical blank, once a frame.
+    virtual void vSync() {
+    }
+    /// Any other interrupt, already acknowledged in I_STAT. Its device may want
+    /// acknowledging too, such as DICR for DMA.
+    virtual void onInterrupt(Interrupt source) {
+        (void)source;
+    }
+
+    /// Handles the pending interrupts: by default each goes to vSync() or
+    /// onInterrupt(), VBlank first. Recompiled programs override this to enter
+    /// their exception handler. Not called again before it returns.
+    virtual void handleInterrupts();
+    /// The CPU's own interrupt switch. Recompiled programs override this with
+    /// their status register's.
+    virtual bool cpuInterruptsEnabled() const {
+        return true;
+    }
+
+    /// Called at power-on and at every restart, with the hardware reset and not
+    /// yet running.
+    virtual void onPowerOn() {
+    }
+    /// Called at a restart, before the hardware is reset.
+    virtual void onReset() {
+    }
+
+    /// Handles what is pending. Cheap when nothing is: call it from any loop,
+    /// and in recompiled code at branches.
+    void pace() {
+        if (attention_.load(std::memory_order_acquire)) [[unlikely]]
+            attend();
+    }
+
+    /// Waits until at least one interrupt has been handled, or the host quits.
+    void waitForInterrupt();
+
+    /// Loads a PS-X EXE into RAM. For run(), since a restart clears RAM.
+    std::optional<Executable> loadExecutable(const std::string &path) {
+        return Executable::load(path, memory_);
+    }
+
+    private:
+    struct RestartSignal {};
+
+    void powerOn(bool isRestart);
+    void powerOff();
+    void onVBlank();
+    bool attend();
+    void throwIfRestartRequested() const {
+        if (restartRequested_.load(std::memory_order_acquire))
+            throw RestartSignal{};
+    }
+    void          wakeCPU();
+    std::uint64_t requestRestart();
+    void          reportCPUStarted();
+    static int    cpuThreadEntry(void *data);
+
+    // Declaration order is construction order.
+    Scheduler           scheduler_;
+    SystemMemory        memory_;
+    InterruptController interrupts_;
+    VideoTiming         videoTiming_;
+    Timers              timers_;
+    DMA                 dma_;
+
+    VideoStandard videoStandard_ = VideoStandard::NTSC;
+
+    SDL_Thread       *cpuThread_ = nullptr;
+    std::atomic<bool> cpuDone_{false};
+    std::atomic<bool> quitRequested_{false};
+    std::atomic<bool> restartRequested_{false};
+    std::atomic<bool> bootRunning_{false};
+
+    /// Something waits for the CPU thread: an interrupt, a held clock or a restart.
+    std::atomic<bool>          attention_{false};
+    std::atomic<std::uint32_t> wakeGeneration_{0};
+    bool                       handlingInterrupts_ = false; ///< CPU thread only
+
+    mutable std::mutex                    restartMutex_;
+    std::condition_variable               restartCondition_;
+    std::uint64_t                         restartRequestedGeneration_ = 0;
+    std::uint64_t                         restartStartedGeneration_   = 0;
+    std::uint64_t                         restartingGeneration_       = 0;
+    std::chrono::steady_clock::time_point gameStartedAt_{std::chrono::steady_clock::now()};
+    std::atomic<std::uint64_t>            gameUptimeFrames_{0};
+};

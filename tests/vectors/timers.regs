@@ -1,0 +1,231 @@
+w32 1F801074 0
+w32 1F801104 0
+w32 1F801114 0
+w32 1F801124 0
+
+# Reading the mode clears the flags the boot left behind
+r16 1F801124 mask 3FF = 0000
+r16 1F801124 mask 1800 = 0000
+
+# The target is a plain 16-bit register
+w32 1F801128 FFFF1234
+r32 1F801128 = 00001234
+
+# Counter 2 on the system clock. Writing the mode restarts it from 0
+w32 1F801128 0
+w32 1F801124 0
+wait 1000
+r16 1F801120 within 60 = 1068
+w32 1F801124 0
+r16 1F801120 within 40 = 002C
+
+# On the system clock / 8
+w32 1F801124 200
+wait 1000
+r16 1F801120 within 10 = 020B
+
+# Mode: 13 bits, with bit 10 (no interrupt) set by the write; reading clears 11-12
+w32 1F801128 FFFF
+w32 1F801124 0
+r16 1F801124 = 0C00
+w32 1F801124 3FF
+r16 1F801124 mask 7FF = 07FF
+
+# Reached target: bit 11, and with bit 3 the counter goes back to 0
+w32 1F801128 0100
+w32 1F801124 8
+wait 1000
+r16 1F801124 = 0C08
+r16 1F801124 mask 7FF = 0408
+r16 1F801120 mask FE00 = 0000
+
+# Reached FFFF: bit 12. Written close to the end so it wraps
+w32 1F801128 0
+w32 1F801124 0
+w16 1F801120 FF00
+wait 400
+r16 1F801124 mask 1000 = 1000
+r16 1F801124 mask 1000 = 0000
+r16 1F801120 mask F000 = 0000
+
+# One-shot interrupt at the target (bit 6 in I_STAT for counter 2)
+w32 1F801128 0100
+w32 1F801070 0
+w32 1F801124 18
+wait 400
+r32 1F801070 mask 40 = 00000040
+w32 1F801070 0
+wait 400
+r32 1F801070 mask 40 = 00000000
+
+# Repeating
+w32 1F801124 58
+w32 1F801070 0
+wait 400
+r32 1F801070 mask 40 = 00000040
+w32 1F801070 0
+wait 400
+r32 1F801070 mask 40 = 00000040
+
+# Repeating with toggle: every other time bit 10 falls, and only that interrupts
+w32 1F801128 0800
+w32 1F801124 D8
+w32 1F801070 0
+r16 1F801124 mask 400 = 0400
+wait C00
+r16 1F801124 mask 400 = 0000
+r32 1F801070 mask 40 = 00000040
+w32 1F801070 0
+wait 800
+r16 1F801124 mask 400 = 0400
+r32 1F801070 mask 40 = 00000000
+w32 1F801124 0
+
+# Counter 2 with sync mode 0 or 3 stands still; 1 and 2 run freely
+w32 1F801128 0
+w32 1F801124 1
+wait 400
+r16 1F801120 within 10 = 0000
+w32 1F801124 7
+wait 400
+r16 1F801120 within 10 = 0000
+w32 1F801124 3
+wait 400
+r16 1F801120 within 60 = 0457
+w32 1F801124 5
+wait 400
+r16 1F801120 within 60 = 0457
+
+# Counter 0 on the system clock, counter 1 counting lines (about 2150 cycles each)
+w32 1F801108 0
+w32 1F801104 0
+wait 800
+r16 1F801100 within 60 = 0857
+w32 1F801118 0
+w32 1F801114 100
+wait 10CC0
+r16 1F801110 within 2 = 0020
+w32 1F801114 0
+
+# With reset at target the counter counts 0 to target-1 or 0 to target? A target of
+# 10h lines, read after A8h of them: 8 for a period of 10h, F for 11h
+w32 1F801118 10
+w32 1F801114 108
+wait 58500
+r16 1F801110 within 2 = 0008
+w32 1F801114 0
+w32 1F801118 0
+
+# Counter 1 stopping (sync mode 0), restarting (1) or running (2) by VBlank: over many
+# frames mode 1 never passes one frame's lines
+w32 1F801114 103
+wait 100000
+r16 1F801110 mask FE00 = 0000
+w32 1F801114 0
+
+# When exactly is the target reached? Each case starts with the flags read away.
+# A target of 0, from 0
+w32 1F801128 0
+w32 1F801124 0
+r16 1F801124 mask 0 = 0000
+wait 100
+r16 1F801124 mask 1800 = 0000
+r16 1F801124 mask 1800 = 0000
+# A target of 0 with reset at target: the counter
+w32 1F801124 8
+wait 400
+r16 1F801124 mask 1800 = 0800
+r16 1F801120 within 60 = 0000
+# ... and its repeating interrupt
+w32 1F801124 58
+w32 1F801070 0
+wait 100
+r32 1F801070 mask 40 = 00000000
+w32 1F801070 0
+wait 100
+r32 1F801070 mask 40 = 00000000
+w32 1F801124 0
+# A target above the value, not come to yet
+w32 1F801128 FFFF
+w32 1F801124 0
+r16 1F801124 mask 0 = 0000
+wait 100
+r16 1F801124 mask 1800 = 0000
+# A target already gone by
+w32 1F801128 80
+w32 1F801124 0
+w16 1F801120 4000
+r16 1F801124 mask 0 = 0000
+wait 100
+r16 1F801124 mask 1800 = 0000
+r16 1F801120 within 60 = 41BF
+# The same with reset at target
+w32 1F801124 8
+w16 1F801120 4000
+r16 1F801124 mask 0 = 0000
+wait 100
+r16 1F801124 mask 1800 = 0000
+r16 1F801120 within 60 = 41BF
+# Standing still on a target of 0
+w32 1F801128 0
+w32 1F801124 1
+r16 1F801124 mask 0 = 0000
+wait 100
+r16 1F801124 mask 1800 = 0800
+w32 1F801124 0
+
+# Does a write that makes the two equal interrupt? By the mode, back to a target of 0
+w32 1F801128 0
+w32 1F801124 0
+wait 100
+w32 1F801070 0
+w32 1F801124 50
+r32 1F801070 mask 40 = 00000040
+# By the mode when they were equal already
+w32 1F801124 8
+wait 100
+w32 1F801070 0
+w32 1F801124 58
+r32 1F801070 mask 40 = 00000040
+# By the target, with the counter standing still
+w32 1F801124 11
+w16 1F801120 1234
+r16 1F801124 mask 0 = 0000
+w32 1F801070 0
+w32 1F801128 1234
+r32 1F801070 mask 40 = 00000040
+r16 1F801124 mask 1800 = 0800
+# By the value
+w32 1F801124 11
+w32 1F801070 0
+r16 1F801124 mask 0 = 0000
+w16 1F801120 1234
+r32 1F801070 mask 40 = 00000040
+r16 1F801124 mask 1800 = 0800
+w32 1F801124 0
+w32 1F801070 0
+
+# What arms a one-shot interrupt again after it has come? Writing the value
+w32 1F801128 100
+w32 1F801124 10
+wait 400
+w32 1F801070 0
+w16 1F801120 0
+wait 400
+r32 1F801070 mask 40 = 00000040
+# Writing the target
+w32 1F801124 10
+wait 400
+w32 1F801070 0
+w16 1F801128 2000
+wait 2000
+r32 1F801070 mask 40 = 00000000
+# Going round through FFFF by itself
+w32 1F801128 100
+w32 1F801124 10
+wait 400
+w32 1F801070 0
+wait 10400
+r32 1F801070 mask 40 = 00000000
+w32 1F801124 0
+w32 1F801070 0

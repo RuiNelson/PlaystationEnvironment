@@ -1,0 +1,40 @@
+# Start from nothing pending and nothing enabled
+w32 1F801074 0
+w32 1F801070 0
+
+# I_MASK. Only its 11 sources are compared: Beetle keeps bits 11-15, which psx-spx gives
+# as always zero, and the upper half reads back whatever was on the bus.
+w32 1F801074 FFFFFFFF
+r32 1F801074 mask 7FF = 000007FF
+w32 1F801074 0
+r32 1F801074 mask 7FF = 00000000
+w16 1F801074 0155
+r16 1F801074 = 0155
+w32 1F801074 0
+
+# Writing I_STAT cannot set a bit, only clear those written as 0.
+# DMA (bit 3) is raised by a finished channel 6 transfer.
+w32 1F8010F0 08000000
+w32 1F8010F4 7F000000
+w32 1F8010F4 00C00000
+w32 1F8010E0 0012000C
+w32 1F8010E4 4
+w32 1F801070 0
+w32 1F8010E8 11000002
+wait 400
+r32 1F801070 mask 8 = 00000008
+w32 1F801070 FFFFFFFF
+r32 1F801070 mask 8 = 00000008
+w32 1F801070 FFFFFFF7
+r32 1F801070 mask 8 = 00000000
+
+# It is raised by DICR's master flag going up, so not again while it stays up
+w32 1F8010E8 11000002
+wait 400
+r32 1F801070 mask 8 = 00000000
+w32 1F8010F4 40C00000
+w32 1F8010E8 11000002
+wait 400
+r32 1F801070 mask 8 = 00000008
+w32 1F8010F4 7F000000
+w32 1F801070 0

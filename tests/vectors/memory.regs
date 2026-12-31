@@ -1,0 +1,33 @@
+# RAM: byte order and access widths
+w32 80120000 11223344
+r8  80120000 = 44
+r8  80120001 = 33
+r8  80120003 = 11
+r16 80120000 = 3344
+r16 80120002 = 1122
+w8  80120001 AA
+w16 80120002 BEEF
+r32 80120000 = BEEFAA44
+
+# The same RAM through each segment, and its mirrors in the first 8 MiB
+r32 00120000 = BEEFAA44
+r32 A0120000 = BEEFAA44
+r32 80320000 = BEEFAA44
+r32 80520000 = BEEFAA44
+r32 80720000 = BEEFAA44
+w32 A0520004 CAFEF00D
+r32 80120004 = CAFEF00D
+
+# Scratchpad: 1 KiB
+w32 1F800000 01020304
+w32 1F8003FC 05060708
+r32 1F800000 = 01020304
+r32 1F8003FC = 05060708
+r32 9F800000 = 01020304
+r8  1F800003 = 01
+w16 1F800002 A5A5
+r32 1F800000 = A5A50304
+
+# Expansion region 1 is not recorded: Beetle keeps its EXE loader there and reads 0.
+# The library reads all ones, as an empty port is expected to. That is an assumption:
+# neither Beetle nor psx-spx settles it.
