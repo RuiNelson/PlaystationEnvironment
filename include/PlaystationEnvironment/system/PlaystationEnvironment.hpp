@@ -407,6 +407,7 @@ class PlaystationEnvironment {
     std::atomic<bool>             lockstep_{false}; ///< the clock stops at every VBlank
     std::mutex                    remoteMutex_;     ///< of what follows; the last lock to take
     std::condition_variable       frameCondition_;  ///< notified at VBlank
+    std::mutex                    frameMutex_;      ///< waitFor()'s, for that
     Picture                       picture_;         ///< as asked for, or of the last frame in lockstep
     std::atomic<bool>             pictureWanted_{false};
     std::atomic<bool>             gteWanted_{false};

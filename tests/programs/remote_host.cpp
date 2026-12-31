@@ -5,7 +5,10 @@
 //   80010004h  the last key pressed with Option; Q ends the program
 //   80010008h  0: it waits for interrupts; 1: it turns round in a loop that calls pace()
 //   8001000Ch  bit 0 stops it, as a breakpoint would
-//   80011000h  what pad 1 sent at each VBlank, 8 bytes each, for the last 512
+//   80010010h  the console's frame in which it read the pad last
+//   80011000h  what pad 1 sent in each of the last 512 frames of the console: 8 bytes, the
+//              frame's number, and nothing. On a busy host the game can be late for one,
+//              or miss it, as on a console
 //
 // The picture is one colour, whose red is the number of VBlanks. What the client puts
 // in the execution data comes back in the game data, backwards.
@@ -61,12 +64,17 @@ class Host final : public PlaystationEnvironment {
     void vSync() override {
         const p_word frame = memory().readWord(0x80010000) + 1;
         std::vector<p_byte> sent;
+        p_word              console = 0;
         {
-            const auto lock = scheduler().lock();
+            const auto lock = scheduler().lock(); // so that the two belong together
             sent            = pad(0).readAll();
+            console         = static_cast<p_word>(gameUptimeFrames());
         }
         sent.resize(8);
-        memory().writeFromBuffer(0x80011000 + frame % 512 * 8, sent);
+        const p_word entry = 0x80011000 + console % 512 * 16;
+        memory().writeFromBuffer(entry, sent);
+        memory().writeWord(entry + 8, console);
+        memory().writeWord(0x80010010, console);
         memory().writeWord(kGP0, 0x02000000 | (frame & 0xFF));
         memory().writeWord(kGP0, 16 << 16 | 64);
         memory().writeWord(kGP0, 240 << 16 | 320);

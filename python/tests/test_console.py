@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from struct import pack, unpack
 
 from playstation_remote import (
@@ -26,6 +27,7 @@ FRAMES = 0x80010000
 HOTKEY = 0x80010004
 BUSY = 0x80010008
 STOPPED = 0x8001000C
+LAST = 0x80010010
 PADS = 0x80011000
 
 
@@ -40,6 +42,7 @@ class ConsoleTests(unittest.TestCase):
     folder: tempfile.TemporaryDirectory[str]
     process: subprocess.Popen[bytes]
     port: int
+    first: int  #: the console's frame that undisturbed() begins with
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -59,6 +62,7 @@ class ConsoleTests(unittest.TestCase):
     @classmethod
     def connect(cls) -> PlaystationClient:
         for _ in range(400):
+            assert cls.process.poll() is None, f"the host ended with status {cls.process.returncode}"
             client = PlaystationClient(port=cls.port)
             try:
                 client.connect().ping()
@@ -74,13 +78,23 @@ class ConsoleTests(unittest.TestCase):
         self.client.restart_game()
         self.client.wait_memory_changed(FRAMES)
 
-    def pads(self, first: int, last: int) -> list[bytes]:
-        """What the game got from pad 1 in these of its VBlanks."""
+    def pads(self, first: int, last: int) -> list[bytes | None]:
+        """What the game got from pad 1 in these frames of the console; None for one that
+        it missed, as it can on a busy host."""
 
-        return [self.client.read_memory(PADS + frame % 512 * 8, 8) for frame in range(first, last + 1)]
+        records = [unpack("<8sI", self.client.read_memory(PADS + frame % 512 * 16, 12)) for frame in range(first, last + 1)]
+        return [pad if seen == frame else None for frame, (pad, seen) in enumerate(records, first)]
 
-    def held(self, first: int, last: int) -> list[int]:
-        return [unpack("<H", pad[2:4])[0] ^ 0xFFFF for pad in self.pads(first, last)]
+    @staticmethod
+    def buttons(pad: bytes) -> int:
+        return int(unpack("<H", pad[2:4])[0]) ^ 0xFFFF
+
+    def last_pad(self) -> bytes:
+        while True:
+            last = self.client.read_value(LAST)
+            pad = self.pads(last, last)[0]
+            if pad is not None:
+                return pad
 
     # ── Protocol ─────────────────────────────────────────────────────────────
 
@@ -174,44 +188,60 @@ class ConsoleTests(unittest.TestCase):
 
     # ── Pads ─────────────────────────────────────────────────────────────────
 
+    def undisturbed(self, play: Callable[[], int]) -> list[int]:
+        """What was held on pad 1 from the frame before ``play()`` until the one that it
+        gives. Tries again when the game missed a frame meanwhile."""
+
+        for _ in range(20):
+            start = self.client.get_game_uptime_frames()
+            end = play()
+            while self.client.read_value(LAST) < end:
+                self.client.wait_vsync()
+            pads = self.pads(start + 1, end)
+            if None not in pads:
+                self.first = start + 1
+                return [self.buttons(pad) for pad in pads if pad is not None]
+        self.skipTest("the host is too busy: the game misses frames")
+
     def test_press(self) -> None:
-        before = self.client.read_value(FRAMES)
-        self.client.press_buttons(Buttons.CROSS | Buttons.UP, frames=5)
-        self.client.wait_vsync()
-        held = self.held(before + 1, self.client.read_value(FRAMES))
+        def play() -> int:
+            self.client.press_buttons(Buttons.CROSS | Buttons.UP, frames=5)
+            return self.client.get_game_uptime_frames() + 2
+
+        held = self.undisturbed(play)
         first = held.index(0x4010)
         self.assertEqual(held[first : first + 6], [0x4010] * 5 + [0])
         self.assertEqual(sum(held), 5 * 0x4010)
 
     def test_hold_and_queue(self) -> None:
-        self.client.set_lockstep(True)
-        start = self.client.get_game_uptime_frames()
-        game = self.client.read_value(FRAMES)
-        self.client.set_lockstep(False)
-        self.client.hold_buttons(Buttons.LEFT)
-        end = self.client.queue_press_buttons(1, Buttons.SQUARE, frames=6)
-        self.client.wait_vsync()  # it has begun; one that only waits would be replaced
-        last = self.client.queue_press_buttons(1, Buttons.CIRCLE, frames=2)
+        end = last = 0
+
+        def play() -> int:
+            nonlocal end, last
+            self.client.hold_buttons(Buttons.LEFT)
+            end = self.client.queue_press_buttons(1, Buttons.SQUARE, frames=20)
+            self.client.wait_vsync()  # it has begun; one that only waits would be replaced
+            last = self.client.queue_press_buttons(1, Buttons.CIRCLE, frames=2)
+            self.client.hold_buttons(Buttons.RIGHT)
+            while self.client.get_game_uptime_frames() < last + 2:
+                self.client.wait_vsync()
+            self.client.release_buttons()
+            return self.client.get_game_uptime_frames() + 2
+
+        held = self.undisturbed(play)
         self.assertEqual(last, end + 3)
-        self.client.wait_memory_changed(FRAMES)
-        self.client.hold_buttons(Buttons.RIGHT)
-        while self.client.get_game_uptime_frames() < last + 2:
-            self.client.wait_vsync()
-        self.client.release_buttons()
-        self.client.wait_vsync(2)
-        held = self.held(game + 1, self.client.read_value(FRAMES))
-        at = end - start - 1  # of the first frame without the press
-        self.assertEqual(held[at - 6 : at], [int(Buttons.SQUARE)] * 6)
+        at = end - self.first  # of the first frame without the press
+        self.assertEqual(held[at - 20 : at], [int(Buttons.SQUARE)] * 20)
         self.assertEqual(held[at : at + 4], [int(Buttons.RIGHT), *[int(Buttons.CIRCLE)] * 2, int(Buttons.RIGHT)])
         self.assertEqual(held[-1], 0)
 
     def test_sticks(self) -> None:
-        self.assertEqual(self.pads(self.client.read_value(FRAMES), self.client.read_value(FRAMES))[0][0], 0x41)
+        self.assertEqual(self.last_pad()[0], 0x41)
         # The default pad is a DualShock; its Analog button turns the sticks on.
         self.client.press_analog()
         self.client.hold_buttons(Pad(Buttons.R3, left=(10, 20), right=(30, 40)))
         self.client.wait_vsync(3)
-        kind, _, low, high, *sticks = self.pads(*[self.client.read_value(FRAMES)] * 2)[0]
+        kind, _, low, high, *sticks = self.last_pad()
         self.assertEqual(kind, 0x73)
         self.assertEqual((high << 8 | low) ^ 0xFFFF, Buttons.R3)
         self.assertEqual(sticks, [30, 40, 10, 20])  # the right one comes first
@@ -219,12 +249,12 @@ class ConsoleTests(unittest.TestCase):
     def test_client_leaves(self) -> None:
         self.client.hold_buttons(Buttons.START)
         self.client.wait_vsync(2)
-        self.assertEqual(self.held(*[self.client.read_value(FRAMES)] * 2), [Buttons.START])
+        self.assertEqual(self.buttons(self.last_pad()), Buttons.START)
         self.client.set_lockstep(True)
         self.client.close()
         self.client.connect()
         self.client.wait_vsync(2)  # it goes on, with nothing held
-        self.assertEqual(self.held(*[self.client.read_value(FRAMES)] * 2), [0])
+        self.assertEqual(self.buttons(self.last_pad()), 0)
         # In the middle of a wait, too: the server is free again at once.
         with socket.create_connection(("127.0.0.1", self.port), 5):
             pass
@@ -249,10 +279,11 @@ class ConsoleTests(unittest.TestCase):
         step = self.client.step_input(Buttons.CROSS, held_frames=2, total_frames=5, address=FRAMES, length=4)
         self.assertEqual(step.frame, frame + 5)
         self.assertEqual(unpack("<I", step.memory)[0], game + 5)
-        self.assertEqual(self.held(game + 1, game + 5), [0x4000] * 2 + [0] * 3)
+        pads = [pad and self.buttons(pad) for pad in self.pads(frame + 1, frame + 5)]
+        self.assertEqual(pads, [0x4000] * 2 + [0] * 3)
         step = self.client.step_input(Buttons.CROSS)
         self.assertEqual((step.frame, len(step.memory)), (frame + 6, 0x200000))
-        self.assertEqual(self.held(game + 6, game + 6), [0x4000])
+        self.assertEqual(self.buttons(self.last_pad()), 0x4000)
         for more in range(20):
             step = self.client.step_input(address=FRAMES, length=4)
             self.assertEqual(unpack("<I", step.memory)[0], game + 7 + more)

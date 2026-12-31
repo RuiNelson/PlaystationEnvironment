@@ -7,7 +7,7 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Stages 1 to 9 are done.** The library opens a window and draws, plays sound, has
+**All ten stages are done.** The library opens a window and draws, plays sound, has
 the GTE, takes input from keyboards and gamepads as digital pads or DualShocks,
 reads discs, decodes pictures, saves on memory cards, can be driven over TCP from Python,
 and runs real PS1 programs through a test interpreter:
@@ -27,20 +27,17 @@ played either.
 - [x] 7. MDEC
 - [x] 8. Memory cards
 - [x] 9. Remote access and Python client
-- [ ] 10. Docs
+- [x] 10. Docs
 
 ### Where to resume
 
-Stage 10, the docs. What is there and what is not:
+The plan is finished; what comes next is the owner's to say. What has never been tried,
+and would show the most:
 
-- `docs/remote-access-protocol.md`, `python/README.md` and `tools/beetle/README.md` are
-  up to date. The main `README.md` is still the first, empty one.
-- Missing: `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CLAUDE.md` with `AGENTS.md` linked to it.
-  The dependencies are in `CMakeLists.txt`: SDL3, yaml-cpp, zlib and libpng. Code and
-  the font were taken over from MDE, which has the same licence.
-- What a new game has to know is in the comments of `PlaystationEnvironment.hpp` and
-  `RecompiledEnvironment.hpp`, and `tests/programs/remote_host.cpp` and
-  `tests/manual/window_demo.cpp` are examples. There is no small one for the README yet.
+- a commercial game, from a disc image or recompiled. `run_program` in the tests runs
+  one without a window, and logs the kernel functions it misses;
+- a video from a disc, with sound: reading, decoding and XA have only been tested apart;
+- a real gamepad, Linux, Windows, and listening to the sound.
 
 Known limits of what is there:
 

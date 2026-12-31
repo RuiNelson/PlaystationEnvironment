@@ -538,8 +538,9 @@ void PlaystationEnvironment::rest(std::uint64_t nanoseconds) {
 /// Waits until @p done, looking again at every VBlank and about once a millisecond.
 /// False when it may not go on.
 bool PlaystationEnvironment::waitFor(const std::function<bool()> &done, const GoOn &goOn) {
-    std::mutex       alone; // only for the condition's sake: a VBlank missed is made up for
-    std::unique_lock guard(alone);
+    // Only for the condition's sake: a VBlank missed is made up for. But it has to be the
+    // same one each time, or macOS now and then refuses to wait.
+    std::unique_lock guard(frameMutex_);
     while (!done()) {
         if (!goOn())
             return false;
@@ -580,7 +581,7 @@ bool PlaystationEnvironment::stepFrame(const GoOn &goOn) {
 void PlaystationEnvironment::letCPUFinish(const GoOn &goOn) {
     using Clock = std::chrono::steady_clock;
     // With its interrupts off, the program will not handle the VBlank at all for now.
-    const auto patience = Clock::now() + std::chrono::milliseconds(100);
+    const auto patience = Clock::now() + std::chrono::milliseconds(500);
     waitFor([&] {
         return (interrupts_.pending() == 0 && !attention_.load() && !handlingInterrupts_.load()) || Clock::now() >= patience;
     }, goOn);

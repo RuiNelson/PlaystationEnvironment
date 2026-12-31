@@ -249,6 +249,10 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     target_include_directories(playstation_environment_run_program PRIVATE tests)
     target_link_libraries(playstation_environment_run_program PRIVATE PlaystationEnvironment)
 
+    # The README's example; examples/triangle also builds by itself.
+    add_executable(playstation_environment_triangle examples/triangle/main.cpp)
+    target_link_libraries(playstation_environment_triangle PRIVATE PlaystationEnvironment)
+
     # The Python client, alone and playing a small game.
     add_executable(playstation_environment_remote_host tests/programs/remote_host.cpp)
     target_link_libraries(playstation_environment_remote_host PRIVATE PlaystationEnvironment)
