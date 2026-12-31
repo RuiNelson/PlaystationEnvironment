@@ -1,0 +1,30 @@
+# XA-ADPCM: Pause in the middle of a sector's sound, which plays to its end. How many
+# sectors there are before that depends on the time a seek takes, which nobody has measured.
+disc
+cd 0A 2 = 3:02 2:02
+w16 1F801DAA 0000
+w16 1F801DAC 0004
+w16 1F801D80 3FFF
+w16 1F801D82 3FFF
+w16 1F801D84 0000
+w16 1F801D86 0000
+w16 1F801DB0 7FFF
+w16 1F801DB2 7FFF
+wait 1000
+w16 1F801DAA C001
+cd 0EC8 = 3:02
+cd 0D0100 = 3:02
+cd 02000240 = 3:02
+cd 1B = 3:02
+wait A00000
+w8 1F801800 1
+w8 1F801803 1F
+w8 1F801800 0
+w8 1F801801 9
+wait 100000
+w8 1F801800 1
+w8 1F801803 1F
+wait 1000
+w8 1F801803 1F
+wait 1000000
+listen 6000 = F35ACCC8

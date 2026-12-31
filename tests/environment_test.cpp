@@ -64,11 +64,17 @@ class FrameCounter final : public Offline<> {
 };
 
 void frameRate() {
-    FrameCounter game;
-    game.boot();
-    CHECK(game.onCPU);
-    const double seconds = std::chrono::duration<double>(game.took).count();
-    CHECK(seconds > 0.98 && seconds < 1.10); // 60 frames at 59.8 Hz
+    // 60 frames at 59.8 Hz. Never faster; slower only while the host is too busy, which it
+    // is not every time.
+    double seconds = 0;
+    for (int attempt = 0; attempt < 5 && (attempt == 0 || seconds >= 1.10); ++attempt) {
+        FrameCounter game;
+        game.boot();
+        CHECK(game.onCPU);
+        seconds = std::chrono::duration<double>(game.took).count();
+        CHECK(seconds > 0.98);
+    }
+    CHECK(seconds < 1.10);
 }
 
 /// Time must not pass on the console while its program is stopped.

@@ -11,12 +11,12 @@ Last updated: 2026-12-31.
 the GTE, takes input from keyboards and gamepads as digital pads or DualShocks,
 reads discs, decodes pictures, saves on memory cards, can be driven over TCP from Python,
 and runs real PS1 programs through a test interpreter:
-eight PSn00bSDK examples, one of them started from a disc, give the same picture as
-Beetle PSX in every pixel, and the two with sound the same sound in every sample. All tests pass
-in the shared and static variants and under the address and thread sanitizers. Only
-this Mac has been tried, not Linux or Windows, no real gamepad (the tests use
-virtual ones), and no game: the discs are made up. No video from a disc has been
-played either.
+nine PSn00bSDK examples, two of them started from a disc, give the same picture as
+Beetle PSX in every pixel, and the three with sound the same sound in every sample. One of
+them plays a video with sound. All tests pass in the shared and static variants and under
+the address and thread sanitizers. Only this Mac has been tried, no real gamepad (the
+tests use virtual ones), and no game: the discs are made up. For Linux everything
+compiles, with clang and libstdc++, but it has not been linked or run; Windows is untried.
 
 - [x] 1. Base, and the Beetle PSX tool
 - [x] 2. GPU
@@ -36,8 +36,7 @@ and would show the most:
 
 - a commercial game, from a disc image or recompiled. `run_program` in the tests runs
   one without a window, and logs the kernel functions it misses;
-- a video from a disc, with sound: reading, decoding and XA have only been tested apart;
-- a real gamepad, Linux, Windows, and listening to the sound.
+- a real gamepad, listening to the sound, running it on Linux, and Windows.
 
 Known limits of what is there:
 
@@ -51,8 +50,7 @@ Known limits of what is there:
   unless `setRemotePort(0)` turns it off. In lockstep, a program that waits in a loop of
   its own gets 10 ms to finish a frame's work, because it cannot be seen that it waits.
 - Card images are raw, 128 KiB. Formats with a header are refused.
-- The MDEC takes 512 cycles for every block, a console's average. PSn00bSDK's
-  `mdec/strvideo` needs a video file that the SDK does not have, so it was not tried.
+- The MDEC takes 512 cycles for every block, a console's average.
 - The disc drive accepts any disc, never makes a read error, and knows only one
   session. LibCrypt data (SBI files), Video CD commands and playing XA from memory
   are not there. Seek times are rough guesses: psx-spx has none.
@@ -122,14 +120,21 @@ and builds unmodified on this Mac in a few seconds:
 `mdec/mdecimage` and `sound/vagsample` give Beetle's picture exactly, and the last one its sound too.
 `system/timer` shows
 counter values, which are close but not the same.
-`cdrom/cdxa` gives Beetle's picture and sound, from a disc that
-`build_examples.sh` makes for it, and `cdrom/cdbrowse` lists the tests' disc.
+`cdrom/cdxa` and `mdec/strvideo` give Beetle's picture and sound, from discs that
+`build_examples.sh` makes for them, and `cdrom/cdbrowse` lists the tests' disc.
 
 **OpenBIOS**, the BIOS that Beetle has built in, does have the kernel's memory card
 functions, made after those of a real one. `tools/beetle/programs/cards` uses them, and
 gives the same answers and the same contents of the card on this library. It does not
 have `_get_errno`, `_get_error`, `undelete`, `_card_clear` and the find mode; those follow
 psx-spx, and so does refusing a length that is not whole sectors.
+
+**Playing a video** was the first thing to use the disc, the MDEC, DMA and XA sound at
+once, and showed two mistakes that nothing before had: a DMA transfer started while the
+one before was over for its device, but not yet for its time, was lost; and Pause cut off
+sound that had been read already. `tests/support/TestVideo.hpp` draws and compresses the
+video, and ffmpeg can decode it too. At its very end Beetle plays seven samples of
+something else, so only the first 4.2 of its 4.27 seconds of sound are compared.
 
 **Hardware details that Beetle settled** are in the comments of
 `tests/vectors/*.regs`. The less obvious ones:

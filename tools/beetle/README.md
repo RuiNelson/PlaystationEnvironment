@@ -52,7 +52,8 @@ python3 tools/beetle/compare.py --beetle build-beetle/beetle_run \
 `--sound` compares what is heard instead, sample by sample. A program can also be the
 CUE sheet of a disc; Beetle's BIOS needs some seconds to start one, so add
 `--frame 700`. `build_examples.sh programs SDK build/playstation_environment_test_disc`
-makes one of the CD-XA example.
+makes one of the CD-XA example and one of the video example, for which it is
+`--frame 560` to `690`.
 
 To have them among the tests, configure the library with
 `-DPLAYSTATION_ENVIRONMENT_BEETLE_RUN=.../beetle_run` and

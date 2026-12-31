@@ -31,9 +31,10 @@ the same way.
 | BIOS | The kernel's functions, written natively, for recompiled programs |
 | Remote access | A TCP server and a [Python client](python/README.md) to watch and drive a game |
 
-Eight example programs of the PS1 SDK PSn00bSDK give the same picture as Beetle PSX in
-every pixel, run by an interpreter that belongs to the tests. **No commercial game has
-been tried, and so far only macOS**; the code for Linux and Windows is there.
+Nine example programs of the PS1 SDK PSn00bSDK, one of them a video player, give the same
+picture as Beetle PSX in every pixel, run by an interpreter that belongs to the tests. **No
+commercial game has been tried, and it has only run on macOS**; the code compiles for
+Linux, and is meant for Windows too.
 
 Not there: the texture cache, the time the GPU takes to draw, multitap, link cable, light
 guns, and discs with several sessions or LibCrypt. Native code does not take the time a

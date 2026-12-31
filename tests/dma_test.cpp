@@ -106,6 +106,27 @@ void fromDevice() {
     CHECK_EQUAL(rig.memory.readWord(0x80000FFC), 0u);
 }
 
+/// The device can be done before the time of the transfer is over, since the data moves
+/// at once. Software that looks at the device alone starts the next one then.
+void oneAfterTheOther() {
+    Rig rig;
+    for (p_word i = 0; i < 4; ++i)
+        rig.memory.writeWord(0x80001000 + 4 * i, i);
+    for (const p_word start : {0x1000u, 0x1008u}) {
+        rig.memory.writeWord(kGPU, start);
+        rig.memory.writeWord(kGPU + 4, 0x00010002);
+        rig.memory.writeWord(kGPU + 8, 0x01000201);
+    }
+    CHECK((rig.device.received == std::vector<p_word>{0, 1, 2, 3}));
+    CHECK(rig.interrupted()); // the first one's
+    CHECK(rig.console.dma().busy(DMA::Channel::GPU));
+    rig.memory.writeWord(0x1F801070, 0);
+    rig.memory.writeWord(0x1F8010F4, 0x04840000);
+    rig.console.advance(100);
+    CHECK(!rig.console.dma().busy(DMA::Channel::GPU));
+    CHECK(rig.interrupted());
+}
+
 void stopping() {
     Rig rig;
     rig.device.ready = 0;
@@ -126,5 +147,6 @@ int main() {
     endlessList();
     blocks();
     fromDevice();
+    oneAfterTheOther();
     stopping();
 }

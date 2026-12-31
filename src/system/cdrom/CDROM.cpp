@@ -296,7 +296,7 @@ void CDROM::execute(p_byte command, const Bytes &parameters) {
             if (state_ == State::Seeking)
                 sector_ = target_;
             if (active)
-                stopDrive(State::Idle);
+                stopDrive(State::Idle, false);
             laterStatus(active ? kPauseSectors * sectorTime() : kPauseIdle);
             break;
         }
@@ -507,9 +507,11 @@ void CDROM::silence() {
     sound_.clear();
 }
 
-/// Ends whatever the disc was doing.
-void CDROM::stopDrive(State state) {
-    silence();
+/// Ends whatever the disc was doing. Sound that has been read already plays on
+/// unless @p quiet.
+void CDROM::stopDrive(State state, bool quiet) {
+    if (quiet)
+        silence();
     scheduler_.cancel(Scheduler::Event::CDDrive);
     data_.reset();
     state_          = state;

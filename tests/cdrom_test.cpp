@@ -8,6 +8,7 @@
 #include <fstream>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -386,8 +387,11 @@ void sound() {
     rig.command("0C");
     rig.console.advance(kSecond / 10);
     CHECK(heard() > 4000);
+    // What has been read plays on after Pause: up to a sector, 588 samples.
     rig.command("09");
     heard();
+    rig.console.advance(kSecond / 10);
+    CHECK(heard() <= 588);
     rig.console.advance(kSecond / 10);
     CHECK_EQUAL(heard(), 0);
 }

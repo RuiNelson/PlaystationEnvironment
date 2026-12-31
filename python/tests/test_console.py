@@ -96,6 +96,12 @@ class ConsoleTests(unittest.TestCase):
             if pad is not None:
                 return pad
 
+    def play_frame(self) -> None:
+        """Until the game has done all of a frame that began after now."""
+
+        for _ in range(2):
+            self.client.wait_memory_changed(FRAMES, timeout_ms=5_000)
+
     # ── Protocol ─────────────────────────────────────────────────────────────
 
     def test_framing(self) -> None:
@@ -171,11 +177,11 @@ class ConsoleTests(unittest.TestCase):
 
     def test_shared_data(self) -> None:
         self.client.set_execution_data(b"\x01\x02\x03")
-        self.client.wait_vsync(2)
+        self.play_frame()
         self.assertEqual(self.client.get_execution_data(), b"\x01\x02\x03")
         self.assertEqual(self.client.get_game_data(), b"\x03\x02\x01")
         self.client.set_execution_data(b"")
-        self.client.wait_vsync(2)
+        self.play_frame()
         self.assertEqual(self.client.get_game_data(), b"")
         flags = self.client.get_flags()
         self.assertEqual([n for n in range(1024) if self.client.flag_set(flags, n)], [0, 1023])
@@ -240,7 +246,7 @@ class ConsoleTests(unittest.TestCase):
         # The default pad is a DualShock; its Analog button turns the sticks on.
         self.client.press_analog()
         self.client.hold_buttons(Pad(Buttons.R3, left=(10, 20), right=(30, 40)))
-        self.client.wait_vsync(3)
+        self.play_frame()
         kind, _, low, high, *sticks = self.last_pad()
         self.assertEqual(kind, 0x73)
         self.assertEqual((high << 8 | low) ^ 0xFFFF, Buttons.R3)
@@ -248,12 +254,12 @@ class ConsoleTests(unittest.TestCase):
 
     def test_client_leaves(self) -> None:
         self.client.hold_buttons(Buttons.START)
-        self.client.wait_vsync(2)
+        self.play_frame()
         self.assertEqual(self.buttons(self.last_pad()), Buttons.START)
         self.client.set_lockstep(True)
         self.client.close()
         self.client.connect()
-        self.client.wait_vsync(2)  # it goes on, with nothing held
+        self.play_frame()  # it goes on, with nothing held
         self.assertEqual(self.buttons(self.last_pad()), 0)
         # In the middle of a wait, too: the server is free again at once.
         with socket.create_connection(("127.0.0.1", self.port), 5):
@@ -356,7 +362,7 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(self.client.read_gte().data[0], 0x12345678)
 
     def test_spu(self) -> None:
-        self.client.wait_vsync(2)
+        self.play_frame()
         state = self.client.read_spu_state()
         self.assertEqual(state.register(0x1F801DAA), 0xC010)
         self.assertEqual((state.voices[3].start, state.voices[3].pitch), (0x1000, 0x0800))

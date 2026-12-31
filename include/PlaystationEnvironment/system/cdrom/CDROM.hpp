@@ -128,7 +128,7 @@ class CDROM final : public IODevice, public DMADevice {
     void              onDrive();
     void              seek(State next);
     void              arrive();
-    void              stopDrive(State state);
+    void              stopDrive(State state, bool quiet = true);
     void              readSector();
     void              playSector();
     Scheduler::Cycles sectorTime() const;

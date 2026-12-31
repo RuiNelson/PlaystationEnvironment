@@ -228,6 +228,10 @@ void DMA::writeRegister(p_word address, p_word value, unsigned) {
         } else if (which == 4) {
             channel.blocks = value;
         } else {
+            // One whose data has moved, but whose time is not over: the device is done
+            // sooner than on the console, and software may have seen that and go on.
+            if (channel.started && scheduler_.scheduled(event(index)) && (value & Busy) != 0)
+                finish(index);
             channel.control = index == kOrderingTable ? (value & kOTCControlBits) | Backwards : value & kControlBits;
             if ((channel.control & Busy) == 0) { // stops one under way
                 channel.started = false;

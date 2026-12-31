@@ -297,18 +297,24 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
                 endforeach()
             endif()
         endforeach()
-        # A disc, which Beetle's BIOS takes some seconds to start.
-        set(PLAYSTATION_ENVIRONMENT_DISC "${PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS}/cdxa.cue")
-        if(EXISTS ${PLAYSTATION_ENVIRONMENT_DISC})
-            set(compare_disc ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/beetle/compare.py
-                --beetle ${PLAYSTATION_ENVIRONMENT_BEETLE_RUN}
-                --ours $<TARGET_FILE:playstation_environment_run_program> ${PLAYSTATION_ENVIRONMENT_DISC})
-            add_test(NAME playstation_environment_program_cdxa COMMAND ${compare_disc} --frame 700)
-            add_test(NAME playstation_environment_sound_cdxa
-                COMMAND ${compare_disc} --frame 900 --pad cross --sound --seconds 1.6)
-            set_tests_properties(playstation_environment_program_cdxa playstation_environment_sound_cdxa
-                PROPERTIES TIMEOUT 120)
-        endif()
+        # Discs, which Beetle's BIOS takes some seconds to start.
+        function(playstation_environment_disc_test KIND NAME)
+            set(disc "${PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS}/${NAME}.cue")
+            if(EXISTS ${disc})
+                set(test playstation_environment_${KIND}_${NAME})
+                add_test(NAME ${test}
+                    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/beetle/compare.py
+                        --beetle ${PLAYSTATION_ENVIRONMENT_BEETLE_RUN}
+                        --ours $<TARGET_FILE:playstation_environment_run_program> ${disc} ${ARGN})
+                set_tests_properties(${test} PROPERTIES TIMEOUT 120)
+            endif()
+        endfunction()
+        playstation_environment_disc_test(program cdxa --frame 700)
+        playstation_environment_disc_test(sound cdxa --frame 900 --pad cross --sound --seconds 1.6)
+        # A video: near its start, and near its end. Then it begins again.
+        playstation_environment_disc_test(program strvideo --frame 560)
+        playstation_environment_disc_test(program_end strvideo --frame 690)
+        playstation_environment_disc_test(sound strvideo --frame 800 --sound --seconds 4.2)
     endif()
 
     # Opens a real window: run it by hand to check presenting, filters and
