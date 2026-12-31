@@ -6,7 +6,7 @@
 //       [--disc FILE.cue [--track N]]
 //   playstation_environment_window_demo --config-controls
 //
-// Player 1 moves the ball (keys: arrows; the pad's left stick in analog mode), Cross
+// Player 1 moves the ball (keys: W, A, S, D; the pad's left stick in analog mode), Cross
 // and Square try the motors, Circle and Triangle play a note with an echo. B, or the
 // gamepad's guide button, is Analog.
 //

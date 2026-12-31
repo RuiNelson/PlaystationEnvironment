@@ -22,9 +22,9 @@ PlayerConfiguration defaultsFor(int player) {
     defaults.enabled          = true;
     defaults.keyboardEnabled  = player == 1;
     defaults.gamepadEnabled   = true;
-    defaults.keyboardBindings = {"Up@Up",      "Down@Down", "Left@Left", "Right@Right", "Cross@X", "Circle@C",
-                                 "Square@Z",   "Triangle@S", "L1@A",     "R1@D",        "L2@Q",    "R2@E",
-                                 "L3@1",       "R3@3",       "Start@V",  "Select@F",    "Analog@B"};
+    defaults.keyboardBindings = {"Up@W",     "Down@S",     "Left@A",  "Right@D",  "Cross@J", "Circle@K",
+                                 "Square@H", "Triangle@L", "L1@U",    "R1@I",     "L2@Y",    "R2@O",
+                                 "L3@1",     "R3@3",       "Start@M", "Select@N", "Analog@B"};
     defaults.gamepadBindings  = {"Up@auto",        "Down@auto",       "Left@auto",       "Right@auto",
                                  "Cross@a",        "Circle@b",        "Square@x",        "Triangle@y",
                                  "L1@leftshoulder", "R1@rightshoulder", "L2@lefttrigger", "R2@righttrigger",

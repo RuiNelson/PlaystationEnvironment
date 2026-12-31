@@ -189,10 +189,9 @@ are in RAM, and reports of jumps to addresses without code. The generated code c
 
 | Pad 1 | Key | Pad 1 | Key |
 | --- | --- | --- | --- |
-| D-pad | arrows | L1, R1 | A, D |
-| Cross, Circle | X, C | L2, R2 | Q, E |
-| Square, Triangle | Z, S | L3, R3 | 1, 3 |
-| Start, Select | V, F | Analog | B |
+| Up, Left, Down, Right | W, A, S, D | L2, L1, R1, R2 | Y, U, I, O |
+| Square, Cross, Circle, Triangle | H, J, K, L | L3, R3 | 1, 3 |
+| Select, Start | N, M | Analog | B |
 
 Gamepads work as they come. `runControlsConfig()` opens a screen to change all this, which
 is kept in `controls.yaml` in the working directory; the demo has it as

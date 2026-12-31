@@ -62,13 +62,13 @@ void keyboard() {
     controllers.setConfiguration(ControlsConfigStore::defaults());
     controllers.open();
     CHECK(controllers.state(0).connected);
-    key(SDL_SCANCODE_X, true);
-    key(SDL_SCANCODE_UP, true);
+    key(SDL_SCANCODE_J, true);
+    key(SDL_SCANCODE_W, true);
     CHECK_EQUAL(controllers.state(0).buttons, padBit(PadButton::Cross) | padBit(PadButton::Up));
     CHECK_EQUAL(controllers.state(1).buttons, 0);
-    key(SDL_SCANCODE_DOWN, true); // no pad can press both
+    key(SDL_SCANCODE_S, true); // no pad can press both
     CHECK_EQUAL(controllers.state(0).buttons, padBit(PadButton::Cross));
-    key(SDL_SCANCODE_UP, false);
+    key(SDL_SCANCODE_W, false);
     CHECK_EQUAL(controllers.state(0).buttons, padBit(PadButton::Cross) | padBit(PadButton::Down));
 
     key(SDL_SCANCODE_B, true);
@@ -345,7 +345,7 @@ void menu() {
     key(SDL_SCANCODE_RETURN, true); // Down stays as it was
     key(SDL_SCANCODE_RETURN, false);
     menu.update();
-    CHECK(menu.lines()[1].value == "Down");
+    CHECK(menu.lines()[1].value == "S");
     key(SDL_SCANCODE_ESCAPE, true); // give up: nothing has changed
     key(SDL_SCANCODE_ESCAPE, false);
     CHECK(!menu.update());
