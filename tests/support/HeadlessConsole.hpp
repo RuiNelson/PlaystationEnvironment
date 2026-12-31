@@ -6,10 +6,8 @@
 class HeadlessConsole final : public PlaystationEnvironment {
     public:
     explicit HeadlessConsole(VideoStandard standard = VideoStandard::NTSC) {
-        const auto guard = scheduler().lock();
-        videoTiming().reset(standard);
-        timers().reset();
-        gpu().reset(standard);
+        setVideoStandard(standard);
+        resetHardware();
     }
 
     void advance(Scheduler::Cycles cycles) {

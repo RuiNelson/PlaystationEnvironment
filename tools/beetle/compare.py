@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Runs PS1 programs on Beetle PSX and on this library, and compares the pictures.
+
+    compare.py --beetle BUILD/beetle_run --ours BUILD/playstation_environment_run_program PROGRAM.exe...
+
+Beetle boots through a BIOS and this library does not, so the same frame has
+another number on each. A picture is taken from Beetle at one frame, and has to
+be among the first ones the library shows. With --keep the pictures of programs
+that differ are left in a folder: beetle.png and ours.png, the closest one.
+
+An interlaced program that moves things every field shows different positions on
+the even lines depending on the field it started in, so a second start, half a
+field later, is tried when the first does not match.
+"""
+
+from __future__ import annotations
+
+import argparse
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+
+def read_png(path: Path) -> tuple[int, int, bytes]:
+    """The RGB pixels of a PNG as beetle_run writes them: 8 bits, no filters."""
+    data = path.read_bytes()
+    width, height = struct.unpack(">II", data[16:24])
+    at, body = 8, b""
+    while at < len(data):
+        size = struct.unpack(">I", data[at : at + 4])[0]
+        if data[at + 4 : at + 8] == b"IDAT":
+            body += data[at + 8 : at + 8 + size]
+        at += size + 12
+    rows, stride = zlib.decompress(body), width * 3 + 1
+    return width, height, b"".join(rows[y * stride + 1 : (y + 1) * stride] for y in range(height))
+
+
+def compare(program: Path, arguments: argparse.Namespace) -> bool:
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+        if arguments.keep:
+            work = arguments.keep / program.stem
+            work.mkdir(parents=True, exist_ok=True)
+        run = subprocess.run([str(arguments.beetle), "--frames", str(arguments.frame), "--output", str(work),
+                              str(program)], capture_output=True, text=True)
+        if run.returncode != 0:
+            print(f"{program.stem}: Beetle failed\n{run.stderr}")
+            return False
+        width, height, pixels = read_png(work / "picture.png")
+        (work / "picture.png").replace(work / "beetle.png")
+        wanted = work / "wanted.rgb"
+        wanted.write_bytes(struct.pack("<II", width, height) + bytes(byte >> 3 for byte in pixels))
+        for delay in ("0", "283000"):
+            run = subprocess.run([str(arguments.ours), str(program), "--frames", str(arguments.frame + 60), "--find",
+                                  str(wanted), "--picture", str(work / "ours.png"), "--delay", delay],
+                                 capture_output=True, text=True)
+            same = run.returncode == 0
+            if same:
+                break
+        last = (run.stdout.strip().splitlines() or [run.stderr.strip()])[-1]
+        print(f"{program.stem}: {'the same' if same else 'DIFFERENT'} ({last})")
+        return same
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("programs", nargs="+", type=Path)
+    parser.add_argument("--beetle", required=True, type=Path, help="the beetle_run executable")
+    parser.add_argument("--ours", required=True, type=Path, help="the run_program executable")
+    parser.add_argument("--frame", type=int, default=200, help="which of Beetle's frames to look for (default 200)")
+    parser.add_argument("--keep", type=Path, help="leave the pictures in this folder")
+    arguments = parser.parse_args()
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda program: compare(program, arguments), arguments.programs))
+    if not all(results):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -35,6 +35,23 @@ Two things to know:
 - Beetle's EXE loader sits in the expansion region, so what an empty
   expansion port reads as cannot be learnt here.
 
+## Compare whole programs
+
+`compare.py` runs PS1 programs on Beetle and on this library, whose tests have an
+interpreter for that, and looks for one of Beetle's pictures among ours. It has
+to be the same in every pixel. `build_examples.sh` builds the PSn00bSDK examples
+that the library can run so far.
+
+```bash
+tools/beetle/build_examples.sh programs
+python3 tools/beetle/compare.py --beetle build-beetle/beetle_run \
+    --ours build/playstation_environment_run_program programs/*.exe
+```
+
+To have them among the tests, configure the library with
+`-DPLAYSTATION_ENVIRONMENT_BEETLE_RUN=.../beetle_run` and
+`-DPLAYSTATION_ENVIRONMENT_TEST_PROGRAMS=.../programs`, both as full paths.
+
 ## Record register behaviour
 
 `record.py` runs the register scripts in `tests/vectors/*.regs` on Beetle and

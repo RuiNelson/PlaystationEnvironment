@@ -41,15 +41,13 @@ void GPU::reset(VideoStandard standard) {
 
 p_word GPU::status() const {
     const DrawSettings &draw       = rasterizer_.settings;
-    const bool          interlaced = (displayMode_ & 0x20) != 0;
-    const bool          tall       = (displayMode_ & 0x24) == 0x24;
     const bool          idle       = state_ == State::Command && words_.empty();
     const bool          toRead     = state_ == State::Download;
 
     p_word value = environment_[1] & 0x7FF;
     value |= p_word{draw.setMask} << 11;
     value |= p_word{draw.checkMask} << 12;
-    value |= p_word{!interlaced || video_.oddField()} << 13;
+    value |= p_word{!video_.oddField()} << 13; // never odd without interlace
     value |= (displayMode_ >> 7 & 1) << 14;
     value |= (displayMode_ >> 6 & 1) << 16;
     value |= (displayMode_ & 0x3F) << 17;
@@ -63,10 +61,19 @@ p_word GPU::status() const {
     value |= dmaDirection_ << 29;
     const bool request = dmaDirection_ == 1 || (dmaDirection_ == 2 && empty) || (dmaDirection_ == 3 && toRead);
     value |= p_word{request} << 25;
-    // The line being shown is odd: by fields with 480 lines, never in VBlank.
-    const bool odd = tall ? video_.oddField() : (video_.line() & 1) != 0;
-    value |= p_word{odd && !video_.inVBlank()} << 31;
+    value |= (lineShown() & 1) << 31;
     return value;
+}
+
+/// The line of VRAM on its way to the screen; in VBlank the first one. With 480
+/// lines only its parity is right, which is that of the field.
+unsigned GPU::lineShown() const {
+    const unsigned first = displayStart_ >> 10 & 0x1FF;
+    if (video_.inVBlank())
+        return first;
+    if ((displayMode_ & 0x24) == 0x24)
+        return first + (video_.oddField() ? 1 : 0);
+    return first + video_.line() - video_.mode().verticalStart;
 }
 
 p_word GPU::readGP0() {
@@ -351,7 +358,7 @@ void GPU::updateSkippedLines() {
     const bool tall = (displayMode_ & 0x24) == 0x24;
     rasterizer_.settings.skippedLines =
         tall && !rasterizer_.settings.drawToDisplay
-            ? static_cast<int>(((displayStart_ >> 10) + (video_.oddField() ? 1 : 0)) & 1)
+            ? static_cast<int>(lineShown() & 1)
             : -1;
 }
 

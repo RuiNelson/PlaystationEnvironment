@@ -5,6 +5,7 @@
 #include "system/cpu/InterruptController.hpp"
 #include "system/graphics/Display.hpp"
 #include "system/graphics/GPU.hpp"
+#include "system/gte/GTE.hpp"
 #include "system/memory/DMA.hpp"
 #include "system/memory/SystemMemory.hpp"
 #include "system/timing/Scheduler.hpp"
@@ -55,7 +56,8 @@
  * An interrupt is handled when the CPU thread calls pace() or
  * waitForInterrupt(), if I_MASK lets it through. At power-on, as the BIOS
  * leaves it, only VBlank is let through; enable the others in I_MASK
- * (1F801074h). The display is off, as after a GPU reset, until the game turns
+ * (1F801074h). Programs recompiled from PS1 code derive from
+ * RecompiledEnvironment instead. The display is off, as after a GPU reset, until the game turns
  * it on with GP1(03h). A loop that waits for something in RAM must call pace(), or the
  * interrupt that would change it is never handled.
  *
@@ -164,6 +166,10 @@ class PlaystationEnvironment {
     Display &display() {
         return display_;
     }
+    /// Part of the CPU: for the CPU thread only.
+    GTE &gte() {
+        return gte_;
+    }
 
     protected:
     /// The program. Runs on the CPU thread; its end is the end of boot().
@@ -209,8 +215,16 @@ class PlaystationEnvironment {
             attend();
     }
 
+    /// Makes the next pace() look for something to handle, for when the CPU's
+    /// own interrupt switch is turned back on.
+    void wakeCPU();
+
     /// Waits until at least one interrupt has been handled, or the host quits.
     void waitForInterrupt();
+
+    /// Puts all the hardware back to power-on. Only while the clock is stopped;
+    /// boot() does it by itself.
+    void resetHardware();
 
     /// Loads a PS-X EXE into RAM. For run(), since a restart clears RAM.
     std::optional<Executable> loadExecutable(const std::string &path) {
@@ -231,7 +245,6 @@ class PlaystationEnvironment {
         if (restartRequested_.load(std::memory_order_acquire))
             throw RestartSignal{};
     }
-    void          wakeCPU();
     std::uint64_t requestRestart();
     void          reportCPUStarted();
     static int    cpuThreadEntry(void *data);
@@ -245,6 +258,7 @@ class PlaystationEnvironment {
     DMA                 dma_;
     GPU                 gpu_;
     Display             display_;
+    GTE                 gte_;
 
     VideoStandard              videoStandard_ = VideoStandard::NTSC;
     std::atomic<std::uint32_t> turbo_{1};

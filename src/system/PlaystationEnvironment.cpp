@@ -125,22 +125,25 @@ void PlaystationEnvironment::powerOn(bool isRestart) {
     gameUptimeFrames_.store(0, std::memory_order_release);
     if (isRestart)
         onReset();
-    scheduler_.reset();
-    {
-        const auto guard = scheduler_.lock();
-        memory_.reset();
-        interrupts_.reset();
-        videoTiming_.reset(videoStandard_);
-        timers_.reset();
-        dma_.reset();
-        gpu_.reset(videoStandard_);
-        interrupts_.setMask(interruptBit(Interrupt::VBlank));
-    }
-    attention_.store(false, std::memory_order_release);
-    handlingInterrupts_ = false;
+    resetHardware();
     onPowerOn();
     updateSpeed();
     scheduler_.start();
+}
+
+void PlaystationEnvironment::resetHardware() {
+    scheduler_.reset();
+    const auto guard = scheduler_.lock();
+    memory_.reset();
+    interrupts_.reset();
+    videoTiming_.reset(videoStandard_);
+    timers_.reset();
+    dma_.reset();
+    gpu_.reset(videoStandard_);
+    gte_.reset();
+    interrupts_.setMask(interruptBit(Interrupt::VBlank));
+    attention_.store(false, std::memory_order_release);
+    handlingInterrupts_ = false;
 }
 
 void PlaystationEnvironment::powerOff() {

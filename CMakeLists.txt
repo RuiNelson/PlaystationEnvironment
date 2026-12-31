@@ -231,6 +231,31 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     playstation_environment_test(timers)
     playstation_environment_test(gpu)
     playstation_environment_test(environment)
+    playstation_environment_test(bios)
+    playstation_environment_test(recompiled)
+
+    # Runs a PS1 program through the test interpreter; see tools/beetle/compare.py.
+    add_executable(playstation_environment_run_program tests/programs/run_program.cpp)
+    target_include_directories(playstation_environment_run_program PRIVATE tests)
+    target_link_libraries(playstation_environment_run_program PRIVATE PlaystationEnvironment)
+
+    # Real PS1 programs against Beetle PSX, when both are given:
+    #   -DPLAYSTATION_ENVIRONMENT_BEETLE_RUN=.../beetle_run (tools/beetle)
+    #   -DPLAYSTATION_ENVIRONMENT_TEST_PROGRAMS=FOLDER (tools/beetle/build_examples.sh)
+    set(PLAYSTATION_ENVIRONMENT_BEETLE_RUN "" CACHE FILEPATH "beetle_run, to compare PS1 programs with")
+    set(PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS "" CACHE PATH "Folder of PS-X EXE files to compare")
+    find_package(Python3 3.9 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND AND PLAYSTATION_ENVIRONMENT_BEETLE_RUN AND PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS)
+        file(GLOB PLAYSTATION_ENVIRONMENT_PROGRAMS "${PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS}/*.exe")
+        foreach(program IN LISTS PLAYSTATION_ENVIRONMENT_PROGRAMS)
+            cmake_path(GET program STEM name)
+            add_test(NAME playstation_environment_program_${name}
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/beetle/compare.py
+                    --beetle ${PLAYSTATION_ENVIRONMENT_BEETLE_RUN}
+                    --ours $<TARGET_FILE:playstation_environment_run_program> ${program})
+            set_tests_properties(playstation_environment_program_${name} PROPERTIES TIMEOUT 120)
+        endforeach()
+    endif()
 
     # Opens a real window: run it by hand to check presenting, filters and
     # hotkeys. See the top of the file.

@@ -14,6 +14,9 @@ A script is a text file, one operation per line; addresses and values are hex:
     gp0 02FFFFFF 00000000 00100010   send a packet to the GPU once it takes commands
     image 0 0 40 20 = 1A2B3C4D       read VRAM back: x, y, width, height (hex); the
                                      CRC-32 of its pixels is recorded
+    gte 0180001 1 200 = 1A2B3C4D     run a GTE command on 200h made-up register
+                                     states from seed 1 on; a hash of all the
+                                     registers after each is recorded
 
 Scripts are updated in place. The C++ tests replay the same files on this
 library's hardware and compare the reads (tests/support/RegisterScript.hpp).
@@ -41,7 +44,7 @@ RESULT_BASE = 0x100000  # RAM offset
 MAX_SCRIPT = 0x80100000 - SCRIPT_BASE - 16
 MAX_RESULTS = (0x1F0000 - RESULT_BASE) // 4
 DONE = 0x454E4F44
-CODES = {"end": 0, "w8": 1, "w16": 2, "w32": 3, "r8": 4, "r16": 5, "r32": 6, "wait": 7, "until": 8, "gp0": 9, "image": 10}
+CODES = {"end": 0, "w8": 1, "w16": 2, "w32": 3, "r8": 4, "r16": 5, "r32": 6, "wait": 7, "until": 8, "gp0": 9, "image": 10, "gte": 11}
 READ = re.compile(
     r"^(?P<op>r8|r16|r32)\s+(?P<address>[0-9A-Fa-f]+)"
     r"(?:\s+mask\s+(?P<mask>[0-9A-Fa-f]+))?"
@@ -50,6 +53,10 @@ READ = re.compile(
 )
 IMAGE = re.compile(
     r"^image\s+(?P<x>[0-9A-Fa-f]+)\s+(?P<y>[0-9A-Fa-f]+)\s+(?P<w>[0-9A-Fa-f]+)\s+(?P<h>[0-9A-Fa-f]+)"
+    r"(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$"
+)
+GTE = re.compile(
+    r"^gte\s+(?P<command>[0-9A-Fa-f]+)\s+(?P<seed>[0-9A-Fa-f]+)\s+(?P<count>[0-9A-Fa-f]+)"
     r"(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$"
 )
 
@@ -85,6 +92,9 @@ def parse(path: Path) -> tuple[list[str], bytes, list[tuple[int, re.Match[str]]]
             elif match := IMAGE.match(text):
                 x, y, width, height = (int(match[name], 16) for name in "xywh")
                 operation = (CODES["image"], y << 16 | x, height << 16 | width, 0)
+                reads.append((index, match))
+            elif match := GTE.match(text):
+                operation = (CODES["gte"], *(int(match[name], 16) for name in ("command", "seed", "count")))
                 reads.append((index, match))
             elif fields[0] in ("w8", "w16", "w32") and len(fields) == 3:
                 operation = (CODES[fields[0]], int(fields[1], 16), int(fields[2], 16), 0)
@@ -156,6 +166,8 @@ def record(path: Path, runner: Path, player: bytes, work: Path, check: bool,
             value = zlib.crc32(pixels)
             if dump:
                 write_ppm(dump / f"{path.stem}-{index + 1}.ppm", width, pixels)
+        elif match.re is GTE:
+            value = struct.unpack_from("<I", ram, at)[0]
         else:
             value = struct.unpack_from("<I", ram, at)[0] & int(match["mask"] or "FFFFFFFF", 16)
             within = int(match["within"] or "0", 16)
@@ -167,7 +179,7 @@ def record(path: Path, runner: Path, player: bytes, work: Path, check: bool,
             if check:
                 print(f"{path}:{index + 1}: recorded {old:X}, now {value:X}")
         changed = True
-        digits = 8 if match.re is IMAGE else {"r8": 2, "r16": 4, "r32": 8}[match["op"]]
+        digits = 8 if match.re is not READ else {"r8": 2, "r16": 4, "r32": 8}[match["op"]]
         code, hash_, comment = lines[index].partition("#")
         lines[index] = f"{code.split('=')[0].rstrip()} = {value:0{digits}X}" + (f"  {hash_}{comment}" if hash_ else "")
     if changed and not check:

@@ -104,6 +104,7 @@ class GPU final : public IODevice, public DMADevice {
     void     resetDisplay();
     void     displayChanged();
     void     updateSkippedLines();
+    unsigned lineShown() const;
     Vertex   position(p_word word) const;
     Transfer transfer(p_word corner, p_word size) const;
 

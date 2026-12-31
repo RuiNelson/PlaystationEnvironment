@@ -20,7 +20,7 @@ typedef unsigned int   u32;
 #define RESULT_BASE 0x80100000u
 #define DONE_MAGIC  0x454E4F44u /* "DONE" */
 
-enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE };
+enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE };
 
 #define GP0     (*(volatile u32 *)0xBF801810u)
 #define GP1     (*(volatile u32 *)0xBF801814u)
@@ -28,6 +28,77 @@ enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, 
 #define GPUSTAT GP1
 #define READY_FOR_COMMAND (1u << 26)
 #define READY_TO_SEND     (1u << 27)
+
+/* ── GTE ──────────────────────────────────────────────────────────────────
+ * OP_GTE runs one command (address) on `mask` made-up register states, the
+ * first from seed `value`, and hashes all 64 registers after each. The C++
+ * test makes the same states: tests/support/RegisterScript.hpp. */
+
+static u32 random_state;
+
+static u32 next_random(void) {
+    random_state ^= random_state << 13;
+    random_state ^= random_state >> 17;
+    random_state ^= random_state << 5;
+    return random_state;
+}
+
+/* Often small or extreme, as uniform numbers would overflow nearly always. */
+static u32 next_value(void) {
+    static const u32 extremes[8] = {0, 0xFFFFFFFF, 0x7FFFFFFF, 0x80000000, 0x7FFF7FFF, 0x80008000, 0x00010001, 0x10001000};
+    const u32        value       = next_random();
+    switch (next_random() >> 29) {
+        case 0:
+        case 1:  return value;
+        case 2:
+        case 3:  return (u32)((int)value >> 19);
+        case 4:  return (u32)((int)value >> 12);
+        case 5:  return value & 0x03FF03FF;
+        case 6:  return value & 0x1FFF1FFF;
+        default: return extremes[value >> 29];
+    }
+}
+
+#define GTE_WRITE(op, n) __asm__ volatile(op " %0, $" #n : : "r"(from[(op[0] == 'c' ? 32 : 0) + n]));
+#define GTE_READ(op, n)                                              \
+    __asm__ volatile(op " %0, $" #n "\n nop" : "=r"(value));         \
+    hash = (hash ^ value) * 16777619u;
+#define EACH_8(use, op, a, b, c, d, e, f, g, h) \
+    use(op, a) use(op, b) use(op, c) use(op, d) use(op, e) use(op, f) use(op, g) use(op, h)
+#define EACH_LOW(use, op)                       \
+    EACH_8(use, op, 0, 1, 2, 3, 4, 5, 6, 7)     \
+    EACH_8(use, op, 8, 9, 10, 11, 12, 13, 14, 15)
+#define EACH_HIGH(use, op)                          \
+    EACH_8(use, op, 16, 17, 18, 19, 20, 21, 22, 23) \
+    EACH_8(use, op, 24, 25, 26, 27, 28, 29, 30, 31)
+
+static u32 run_gte(u32 command, u32 seed, u32 count) {
+    static u32    from[64];
+    static u32    code[4];
+    volatile u32 *uncached = (volatile u32 *)((u32)code | 0x20000000);
+    u32           hash     = 2166136261u;
+    uncached[0] = command ? 0x4A000000 | command : 0; /* 0: only write and read */
+    uncached[1] = 0;
+    uncached[2] = 0x03E00008; /* jr ra */
+    uncached[3] = 0;
+    for (; count != 0; --count, ++seed) {
+        u32 value, i;
+        random_state = seed * 2654435761u | 1;
+        for (i = 0; i < 64; ++i)
+            from[i] = next_value();
+        EACH_LOW(GTE_WRITE, "ctc2")
+        EACH_HIGH(GTE_WRITE, "ctc2")
+        EACH_LOW(GTE_WRITE, "mtc2")
+        EACH_HIGH(GTE_WRITE, "mtc2")
+        __asm__ volatile("nop\n nop\n nop");
+        ((void (*)(void))uncached)();
+        EACH_LOW(GTE_READ, "mfc2")
+        EACH_HIGH(GTE_READ, "mfc2")
+        EACH_LOW(GTE_READ, "cfc2")
+        EACH_HIGH(GTE_READ, "cfc2")
+    }
+    return hash;
+}
 
 /* About `cycles` CPU cycles: two instructions a turn, from the I-cache. */
 static void spin(u32 cycles) {
@@ -45,7 +116,7 @@ __attribute__((section(".start"), used, noreturn)) void _start(void) {
     volatile u32       *result = (volatile u32 *)RESULT_BASE;
     u32                 count  = 0;
 
-    __asm__ volatile("mtc0 $0, $12\n nop\n nop\n"); /* interrupts off */
+    __asm__ volatile("mtc0 %0, $12\n nop\n nop\n" : : "r"(0x40000000)); /* interrupts off, GTE on */
     result[0] = 0;
 
     for (;; op += 4) {
@@ -81,6 +152,7 @@ __attribute__((section(".start"), used, noreturn)) void _start(void) {
                 for (u32 left = ((value & 0xFFFF) * (value >> 16) + 1) / 2; left != 0; --left)
                     result[2 + count++] = GPUREAD;
                 continue;
+            case OP_GTE: read = run_gte(address, value, mask); break;
             default:
                 result[1] = count;
                 result[0] = DONE_MAGIC;

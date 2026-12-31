@@ -1,6 +1,7 @@
 #pragma once
 
 #include "support/HeadlessConsole.hpp"
+#include "system/gte/GTE.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -29,6 +30,54 @@ inline void writePPM(const std::string &path, p_word width, const std::vector<p_
     for (const p_half pixel : pixels)
         for (const int channel : {(pixel & 31) * 8 + (pixel >> 15), (pixel >> 5 & 31) * 8, (pixel >> 10 & 31) * 8})
             out.put(static_cast<char>(channel));
+}
+
+/// The register states tools/beetle/player/player.c makes up for a GTE command,
+/// and its hash of the results. What came out is appended to @p all if given.
+inline p_word hashOfGTE(p_word command, p_word seed, p_word count, std::vector<p_word> *all = nullptr) {
+    p_word     state = 0;
+    const auto next  = [&state] {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state;
+    };
+    const auto value = [&next]() -> p_word {
+        static constexpr p_word kExtremes[8] = {0,          0xFFFFFFFF, 0x7FFFFFFF, 0x80000000,
+                                                0x7FFF7FFF, 0x80008000, 0x00010001, 0x10001000};
+        const p_word            random       = next();
+        switch (next() >> 29) {
+            case 0:
+            case 1:  return random;
+            case 2:
+            case 3:  return static_cast<p_word>(static_cast<std::int32_t>(random) >> 19);
+            case 4:  return static_cast<p_word>(static_cast<std::int32_t>(random) >> 12);
+            case 5:  return random & 0x03FF03FF;
+            case 6:  return random & 0x1FFF1FFF;
+            default: return kExtremes[random >> 29];
+        }
+    };
+    GTE    gte;
+    p_word hash = 2166136261u;
+    for (; count != 0; --count, ++seed) {
+        state = seed * 2654435761u | 1;
+        p_word from[64];
+        for (p_word &word : from)
+            word = value();
+        for (unsigned i = 0; i < 32; ++i)
+            gte.writeControl(i, from[32 + i]);
+        for (unsigned i = 0; i < 32; ++i)
+            gte.writeData(i, from[i]);
+        if (command != 0)
+            gte.execute(command);
+        for (unsigned i = 0; i < 64; ++i) {
+            const p_word result = i < 32 ? gte.readData(i) : gte.readControl(i - 32);
+            hash                = (hash ^ result) * 16777619u;
+            if (all)
+                all->push_back(result);
+        }
+    }
+    return hash;
 }
 
 /**
@@ -73,6 +122,17 @@ inline int replayRegisterScript(PlaystationEnvironment &console, const std::stri
         if (name == "gp0") {
             for (p_word word = 0; text >> word;)
                 memory.writeWord(0x1F801810, word);
+            continue;
+        }
+        if (name == "gte") {
+            p_word      command = 0, seed = 0, count = 0, expected = 0;
+            std::string equals;
+            text >> command >> seed >> count >> equals >> expected;
+            if (!text || hashOfGTE(command, seed, count) != expected) {
+                std::fprintf(stderr, "%s:%d: GTE command %07X differs from Beetle's\n", path.c_str(), number,
+                             static_cast<unsigned>(command));
+                ++failures;
+            }
             continue;
         }
         if (name == "image") {

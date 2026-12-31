@@ -95,26 +95,39 @@ void trueColour() {
     CHECK_EQUAL(at(picture, 1, 0), 0xFF445566u);
 }
 
-/// With 480 lines, only the field that is not on screen is drawn, unless allowed.
+/// With 480 lines, the field on screen is not drawn unless allowed. In VBlank
+/// that is always the first one, whichever comes next.
 void interlace() {
     Rig rig;
     rig.standardDisplay(0x27);
     CHECK_EQUAL(rig.picture().height, 480);
     rig.gp0({0xE4000000 | 511 << 10 | 1023});
     const auto drawnLines = [&rig] {
-        rig.gp0({0x02000000, 0, 0x01FF0400}); // may itself skip lines
+        const p_word settings = rig.memory.readWord(kGP1) & 0x7FF;
+        rig.gp0({0xE1000400, 0x02000000, 0, 0x01000100, 0xE1000000 | settings}); // a fill skips lines as well
         rig.gp0({0x60FFFFFF, 0, 0x00100010});
         unsigned lines = 0;
         for (unsigned y = 0; y < 16; ++y)
             lines |= (rig.pixel(3, y) != 0 ? 1u : 0u) << y;
         return lines;
     };
-    const auto field = [&rig] { rig.console.advance(600'000); }; // a little over one
-    const unsigned first = drawnLines();
-    CHECK(first == 0x5555 || first == 0xAAAA);
-    const bool odd = (rig.memory.readWord(kGP1) >> 13 & 1) != 0;
-    field();
-    CHECK((rig.memory.readWord(kGP1) >> 13 & 1) != (odd ? 1u : 0u));
+    const auto toLine = [&rig](unsigned line) {
+        const auto guard = rig.console.scheduler().lock();
+        while (rig.console.videoTiming().line() == line)
+            rig.console.advance(1000);
+        while (rig.console.videoTiming().line() != line)
+            rig.console.advance(1000);
+    };
+    const auto bit = [&rig](unsigned number) { return rig.memory.readWord(kGP1) >> number & 1; };
+    for (const unsigned odd : {0u, 1u, 0u}) {
+        toLine(100);
+        CHECK_EQUAL(bit(13), 1 - odd);
+        CHECK_EQUAL(bit(31), odd);
+        CHECK_EQUAL(drawnLines(), odd != 0 ? 0x5555u : 0xAAAAu);
+        toLine(258);
+        CHECK_EQUAL(bit(31), 0u);
+        CHECK_EQUAL(drawnLines(), 0xAAAAu);
+    }
     rig.gp0({0xE1000400}); // drawing on the display allowed
     CHECK_EQUAL(drawnLines(), 0xFFFFu);
 }

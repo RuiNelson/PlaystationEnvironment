@@ -12,7 +12,7 @@ int main(int argc, char **argv) {
     if (argc > 1)
         return failures == 0 ? 0 : 1;
     for (const char *name : {"memory", "interrupts", "dma", "timers", "gpu", "gpu_flat", "gpu_shaded", "gpu_upright",
-                             "gpu_textured", "gpu_windows", "gpu_rectangles", "gpu_lines", "gpu_blending", "gpu_copies"}) {
+                             "gpu_textured", "gpu_windows", "gpu_rectangles", "gpu_lines", "gpu_blending", "gpu_copies", "gte"}) {
         HeadlessConsole console;
         failures += replayRegisterScript(console, std::string(TEST_VECTORS_DIR "/") + name + ".regs");
     }

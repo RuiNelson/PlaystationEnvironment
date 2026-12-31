@@ -7,14 +7,15 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Stages 1 and 2 are done.** The library opens a window and draws. All tests
-pass in the shared and static variants and under the address and thread
-sanitizers. Only this Mac has been tried, not Linux or Windows. There is no
-sound, input or GTE yet.
+**Stages 1 to 3 are done.** The library opens a window and draws, has the GTE,
+and runs real PS1 programs through a test interpreter: five PSn00bSDK examples
+give the same picture as Beetle PSX in every pixel. All tests pass in the shared
+and static variants and under the address and thread sanitizers. Only this Mac
+has been tried, not Linux or Windows. There is no sound or input yet.
 
 - [x] 1. Base, and the Beetle PSX tool
 - [x] 2. GPU
-- [ ] 3. GTE, CPU state and BIOS core
+- [x] 3. GTE, CPU state and BIOS core
 - [ ] 4. Pads
 - [ ] 5. SPU
 - [ ] 6. CD-ROM
@@ -25,19 +26,27 @@ sound, input or GTE yet.
 
 ### Where to resume
 
-Stage 3: the GTE, CPU state, the BIOS core and the test interpreter. The
-interpreter will be the first thing to run the PSn00bSDK examples on this
-library, and so the first whole-program check of stages 1 and 2.
+Stage 4, the pads. What the earlier stages left for it:
 
-Left from stage 2:
+- The serial port (1F801040h) is not there. The `io/pads` example runs up to it.
+- `Bios` has none of the pad functions: B(12h) to B(16h). B(5Bh), ChangeClearPAD,
+  only remembers its setting.
+- `Scheduler::Event` needs an entry for the serial port's timing, and
+  `Interrupt::Controller` is ready.
+- Alt/Option hotkeys work from the keyboard. The gamepad half comes with this
+  stage, as `Controllers` will own the gamepads.
+
+Known limits of what is there:
 
 - The GPU never reports being busy drawing, and the texture cache is not
   modelled.
-- Which lines interlaced drawing skips follows psx-spx. It was not compared with
-  Beetle, because the field a recording starts in is not fixed.
-- Alt/Option hotkeys work from the keyboard. The gamepad half comes with stage 4.
+- Kernel functions for files and the disc drive come with stage 6, and for memory
+  cards with stage 8. Until then they are logged by name and return 0.
+- Changing threads (B(10h)) works for hosts that can go on at any address, such
+  as the interpreter. Recompiled code would need a stack for each thread.
 - To look at the window: `build/playstation_environment_window_demo` (its options
-  are at the top of `tests/manual/window_demo.cpp`).
+  are at the top of `tests/manual/window_demo.cpp`). To run a PS1 program:
+  `build/playstation_environment_run_program PROGRAM.exe --picture out.png`.
 
 ## Goal
 
@@ -85,9 +94,11 @@ and builds unmodified on this Mac in a few seconds:
   crashes every PSn00bSDK program. `beetle_run` loads a corrected copy;
 - its EXE loader sits in expansion region 1, which therefore reads as zero.
 
-**PSn00bSDK examples:** all nine that the plan relies on build. Eight were run on
-Beetle and show the right picture; `cdrom/cdxa` was only built, since it needs a
-disc image.
+**PSn00bSDK examples:** all nine that the plan relies on build.
+`beginner/hello`, `graphics/gte`, `graphics/balls`, `demos/n00bdemo` and the menu of
+`sound/vagsample` give Beetle's picture exactly. `system/timer` shows counter
+values, which are close but not the same; `io/pads` needs stage 4,
+`mdec/mdecimage` stage 7, and `cdrom/cdxa` stage 6 and a disc image.
 
 **Hardware details that Beetle settled** are in the comments of
 `tests/vectors/*.regs`. The less obvious ones:
@@ -106,8 +117,13 @@ disc image.
   first one's, or the same one at the end of a texture cache line, which shows
   when the first texel is odd.
 
+- in 480-line interlace the field on screen is not drawn, and during VBlank that
+  is always the first one. GPUSTAT bit 31 is the parity of the line of VRAM being
+  shown. Sony-style `VSync` waits for it, so getting it wrong breaks such programs.
+
 The rasteriser matched Beetle pixel for pixel on 1240 pictures of random
-primitives, besides those the tests keep.
+primitives, and the GTE on 872,000 random register states, besides those the
+tests keep.
 
 Where Beetle and psx-spx disagree, the library follows psx-spx: I_MASK bits 11-15
 are always zero, GPUSTAT bit 25 follows bit 27 in DMA direction 3, and GP1(10h)
@@ -192,7 +208,8 @@ flags and the hardware division.
 input. It advances on the scheduler clock and feeds a lock-free ring to SDL,
 because games read voice state back. MDE renders in the audio callback instead.
 
-**Recompiler support**
+**Recompiler support** is in `RecompiledEnvironment`, a subclass, so that
+hand-written games do not carry it. The GTE is in the root class, for both.
 
 - `CpuState` (registers, HI/LO, COP0). MDE leaves registers to the host, but
   BIOS calls take their arguments in them.
