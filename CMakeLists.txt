@@ -249,12 +249,26 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     target_include_directories(playstation_environment_run_program PRIVATE tests)
     target_link_libraries(playstation_environment_run_program PRIVATE PlaystationEnvironment)
 
+    # The Python client, alone and playing a small game.
+    add_executable(playstation_environment_remote_host tests/programs/remote_host.cpp)
+    target_link_libraries(playstation_environment_remote_host PRIVATE PlaystationEnvironment)
+    find_package(Python3 3.9 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        foreach(name client console)
+            add_test(NAME playstation_environment_python_${name}_test
+                COMMAND ${Python3_EXECUTABLE} -m unittest discover
+                    -s ${CMAKE_CURRENT_SOURCE_DIR}/python/tests -p test_${name}.py)
+            set_tests_properties(playstation_environment_python_${name}_test PROPERTIES
+                TIMEOUT 180
+                ENVIRONMENT "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python/src;PYTHONDONTWRITEBYTECODE=1;PLAYSTATION_REMOTE_HOST=$<TARGET_FILE:playstation_environment_remote_host>")
+        endforeach()
+    endif()
+
     # Real PS1 programs against Beetle PSX, when both are given:
     #   -DPLAYSTATION_ENVIRONMENT_BEETLE_RUN=.../beetle_run (tools/beetle)
     #   -DPLAYSTATION_ENVIRONMENT_TEST_PROGRAMS=FOLDER (tools/beetle/build_examples.sh)
     set(PLAYSTATION_ENVIRONMENT_BEETLE_RUN "" CACHE FILEPATH "beetle_run, to compare PS1 programs with")
     set(PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS "" CACHE PATH "Folder of PS-X EXE files to compare")
-    find_package(Python3 3.9 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND AND PLAYSTATION_ENVIRONMENT_BEETLE_RUN AND PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS)
         file(GLOB PLAYSTATION_ENVIRONMENT_PROGRAMS "${PLAYSTATION_ENVIRONMENT_TEST_PROGRAMS}/*.exe")
         foreach(program IN LISTS PLAYSTATION_ENVIRONMENT_PROGRAMS)

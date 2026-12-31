@@ -2,6 +2,7 @@
 
 #include "support/Check.hpp"
 #include "support/HeadlessConsole.hpp"
+#include "support/Offline.hpp"
 
 #include <cmath>
 
@@ -163,9 +164,9 @@ void placement() {
 }
 
 /// Pictures reach the window, and its settings can change while running.
-class Shown final : public PlaystationEnvironment {
+class Shown final : public Offline<> {
     public:
-    using PlaystationEnvironment::PlaystationEnvironment;
+    using Offline::Offline;
     int overlays = 0;
 
     protected:

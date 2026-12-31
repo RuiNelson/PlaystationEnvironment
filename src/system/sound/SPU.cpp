@@ -599,6 +599,16 @@ void SPU::writeRegister(p_word address, p_word value, unsigned width) {
         writeHalf(offset + 2, static_cast<p_half>(value >> 16));
 }
 
+SPU::State SPU::state() {
+    update();
+    State state;
+    for (p_word offset = 0; offset < 2 * state.registers.size(); offset += 2)
+        state.registers[offset / 2] = offset == TransferData ? reg(offset) : readHalf(offset);
+    for (std::size_t i = 0; i < voices_.size(); ++i)
+        state.voices[i] = {voices_[i].address * 2, static_cast<p_byte>(voices_[i].phase)};
+    return state;
+}
+
 p_half SPU::readHalf(p_word offset) {
     if (offset >= End)
         return 0xFFFF;

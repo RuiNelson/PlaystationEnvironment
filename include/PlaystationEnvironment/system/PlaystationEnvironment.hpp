@@ -14,6 +14,7 @@
 #include "system/mdec/MDEC.hpp"
 #include "system/memory/DMA.hpp"
 #include "system/memory/SystemMemory.hpp"
+#include "system/remote/RemoteAccess.hpp"
 #include "system/sound/SPU.hpp"
 #include "system/sound/SoundOutput.hpp"
 #include "system/timing/Scheduler.hpp"
@@ -27,9 +28,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
+#include <vector>
 
 /**
  * @file PlaystationEnvironment.hpp
@@ -75,6 +79,8 @@
  * stops the console with it.
  */
 class PlaystationEnvironment {
+    friend class RemoteAccess;
+
     public:
     explicit PlaystationEnvironment(Display::Synchronization synchronization = Display::InternalTimer,
                                     Display::Scaling         scaling         = Display::Integer);
@@ -133,6 +139,10 @@ class PlaystationEnvironment {
     /// fullscreen and Ctrl+Q to quit always work. Call before boot().
     void setDebugUtilities(bool enabled) {
         debugUtilities_ = enabled;
+    }
+    /// The TCP port of remoteAccess(), or 0 for none. Call before boot().
+    void setRemotePort(std::uint16_t port) {
+        remotePort_ = port;
     }
     /// Logs a line about the console once a second.
     void setDebugLog(bool enabled) {
@@ -222,6 +232,10 @@ class PlaystationEnvironment {
     MemoryCard &memoryCard(unsigned slot) {
         return memoryCards_[slot & 1];
     }
+    /// The server for tools and automatic players. It runs while boot() does.
+    RemoteAccess &remoteAccess() {
+        return remoteAccess_;
+    }
     /// Part of the CPU: for the CPU thread only.
     GTE &gte() {
         return gte_;
@@ -278,6 +292,10 @@ class PlaystationEnvironment {
     /// Waits until at least one interrupt has been handled, or the host quits.
     void waitForInterrupt();
 
+    /// Sleeps while the program cannot go on before time has passed. Loops that wait by
+    /// themselves use it to tell remote access that the program has nothing to do.
+    void rest(std::uint64_t nanoseconds);
+
     /// Puts all the hardware back to power-on. Only while the clock is stopped;
     /// boot() does it by itself.
     void resetHardware();
@@ -298,6 +316,22 @@ class PlaystationEnvironment {
         std::chrono::steady_clock::time_point since{};   ///< when seen last went up, or saving failed
         bool                                  failed = false;
     };
+
+    // For RemoteAccess, whose thread waits as long as the given function says it may.
+    using GoOn = std::function<bool()>;
+
+    bool    waitFor(const std::function<bool()> &done, const GoOn &goOn);
+    bool    setLockstep(bool enabled, const GoOn &goOn);
+    bool    lockstep() const {
+        return lockstep_.load(std::memory_order_acquire);
+    }
+    bool    stepFrame(const GoOn &goOn);
+    void    letCPUFinish(const GoOn &goOn);
+    Picture nextPicture(const GoOn &goOn);
+    bool    copyGTE(GTE &copy, const GoOn &goOn);
+    bool    pressOptionHotkey(OptionHotkeyCode code, const GoOn &goOn);
+    void    handleRemoteHotkeys();
+    void    serveGTE();
 
     void powerOn(bool isRestart);
     void powerOff();
@@ -357,7 +391,8 @@ class PlaystationEnvironment {
     /// Something waits for the CPU thread: an interrupt, a held clock or a restart.
     std::atomic<bool>          attention_{false};
     std::atomic<std::uint32_t> wakeGeneration_{0};
-    bool                       handlingInterrupts_ = false; ///< CPU thread only
+    std::atomic<bool>          handlingInterrupts_{false}; ///< only the CPU thread sets it
+    std::atomic<bool>          resting_{false};            ///< it waits for an interrupt, or in rest()
 
     mutable std::mutex                    restartMutex_;
     std::condition_variable               restartCondition_;
@@ -366,4 +401,18 @@ class PlaystationEnvironment {
     std::uint64_t                         restartingGeneration_       = 0;
     std::chrono::steady_clock::time_point gameStartedAt_{std::chrono::steady_clock::now()};
     std::atomic<std::uint64_t>            gameUptimeFrames_{0};
+
+    // Remote access
+    std::atomic<std::thread::id>  cpuThreadId_{};
+    std::atomic<bool>             lockstep_{false}; ///< the clock stops at every VBlank
+    std::mutex                    remoteMutex_;     ///< of what follows; the last lock to take
+    std::condition_variable       frameCondition_;  ///< notified at VBlank
+    Picture                       picture_;         ///< as asked for, or of the last frame in lockstep
+    std::atomic<bool>             pictureWanted_{false};
+    std::atomic<bool>             gteWanted_{false};
+    GTE                           gteCopy_;
+    std::vector<OptionHotkeyCode> hotkeys_; ///< for the main thread
+    std::atomic<std::uint32_t>    hotkeysHandled_{0};
+    std::uint16_t                 remotePort_ = RemoteAccess::kDefaultPort;
+    RemoteAccess                  remoteAccess_{*this}; ///< last, so that it goes first
 };

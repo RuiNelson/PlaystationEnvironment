@@ -2,6 +2,7 @@
 
 #include "support/Check.hpp"
 #include "support/Interpreter.hpp"
+#include "support/Offline.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -190,7 +191,7 @@ void speculativeCode() {
 
 /// A host as a recompiler's output would be, under boot() and its threads: a
 /// VBlank event calls one "recompiled" function, and the program waits for another.
-class Booted final : public RecompiledEnvironment {
+class Booted final : public Offline<RecompiledEnvironment> {
     public:
     int callbacks = 0;
     int waits     = 0;

@@ -7,10 +7,10 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Stages 1 to 8 are done.** The library opens a window and draws, plays sound, has
+**Stages 1 to 9 are done.** The library opens a window and draws, plays sound, has
 the GTE, takes input from keyboards and gamepads as digital pads or DualShocks,
-reads discs, decodes pictures, saves on memory cards, and runs real PS1 programs through
-a test interpreter:
+reads discs, decodes pictures, saves on memory cards, can be driven over TCP from Python,
+and runs real PS1 programs through a test interpreter:
 eight PSn00bSDK examples, one of them started from a disc, give the same picture as
 Beetle PSX in every pixel, and the two with sound the same sound in every sample. All tests pass
 in the shared and static variants and under the address and thread sanitizers. Only
@@ -26,23 +26,21 @@ played either.
 - [x] 6. CD-ROM
 - [x] 7. MDEC
 - [x] 8. Memory cards
-- [ ] 9. Remote access and Python client
+- [x] 9. Remote access and Python client
 - [ ] 10. Docs
 
 ### Where to resume
 
-Stage 9, remote access and the Python client. What the earlier stages left for it:
+Stage 10, the docs. What is there and what is not:
 
-- `Controllers::setRemoteState()` holds buttons and sticks for a port, and
-  `Scheduler::HoldLockstep` stops the clock to go on frame by frame. Nothing uses the
-  latter yet.
-- `PlaystationEnvironment::restart()` and `quit()` work from any thread, and RAM can be
-  read from any without a lock. Everything else needs the scheduler's lock.
-- `Capture` makes pictures of the display and of VRAM, `GPU::compose()` the one on
-  screen. The GTE belongs to the CPU thread: reading it from another one needs a way to
-  ask that thread.
-- MDE's `src/system/remote/RemoteAccess.cpp`, `python/` and
-  `docs/remote-access-protocol.md` are the ones to start from.
+- `docs/remote-access-protocol.md`, `python/README.md` and `tools/beetle/README.md` are
+  up to date. The main `README.md` is still the first, empty one.
+- Missing: `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CLAUDE.md` with `AGENTS.md` linked to it.
+  The dependencies are in `CMakeLists.txt`: SDL3, yaml-cpp, zlib and libpng. Code and
+  the font were taken over from MDE, which has the same licence.
+- What a new game has to know is in the comments of `PlaystationEnvironment.hpp` and
+  `RecompiledEnvironment.hpp`, and `tests/programs/remote_host.cpp` and
+  `tests/manual/window_demo.cpp` are examples. There is no small one for the README yet.
 
 Known limits of what is there:
 
@@ -52,6 +50,9 @@ Known limits of what is there:
   the real one. It reads the card directly, not through the serial port. There is no
   multitap, so ports 01h-03h and 11h-13h have no card, and its functions `dev_card_*`
   and `testdevice` are not there.
+- Remote access listens on all interfaces without asking who connects, on port 6970,
+  unless `setRemotePort(0)` turns it off. In lockstep, a program that waits in a loop of
+  its own gets 10 ms to finish a frame's work, because it cannot be seen that it waits.
 - Card images are raw, 128 KiB. Formats with a header are refused.
 - The MDEC takes 512 cycles for every block, a console's average. PSn00bSDK's
   `mdec/strvideo` needs a video file that the SDK does not have, so it was not tried.

@@ -67,6 +67,17 @@ class SPU final : public IODevice, public DMADevice {
     std::span<const p_half> ram() const {
         return ram_;
     }
+    /// All there is to see, for debugging. Unlike reading the registers it changes nothing.
+    struct State {
+        struct Voice {
+            p_word address = 0; ///< in bytes: where it reads next
+            p_byte phase   = 0; ///< attack, decay, sustain, release
+        };
+        std::array<p_half, 0x140>  registers{}; ///< as they read, from 1F801C00h on
+        std::array<Voice, kVoices> voices{};
+    };
+    State state();
+
     /// What the noise generator puts out now. Nothing on the console can set it;
     /// tests start it where Beetle PSX's was.
     void setNoiseLevel(p_half level) {

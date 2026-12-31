@@ -43,7 +43,10 @@ PlaystationEnvironment::PlaystationEnvironment(Display::Synchronization synchron
         pads_[port].setMotorHandler([this, port](bool small, p_byte large) { controllers_.rumble(port, small, large); });
     }
     // A register access shows that the CPU thread is not stopped at VBlank.
-    memory_.setAccessHook([this] { scheduler_.release(Scheduler::HoldInterrupt); });
+    memory_.setAccessHook([this] {
+        if (scheduler_.held(Scheduler::HoldInterrupt) && cpuThreadId_.load() == std::this_thread::get_id())
+            scheduler_.release(Scheduler::HoldInterrupt);
+    });
     interrupts_.setPendingHandler([this] { wakeCPU(); });
     videoTiming_.setVBlankHandler([this] { onVBlank(); });
 }
@@ -69,6 +72,7 @@ void PlaystationEnvironment::boot() {
     soundOutput_.open();
     bootRunning_.store(true, std::memory_order_release);
     powerOn(false);
+    remoteAccess_.start(remotePort_);
 
     for (bool runAgain = true; runAgain;) {
         cpuDone_.store(false, std::memory_order_release);
@@ -84,6 +88,7 @@ void PlaystationEnvironment::boot() {
             SDL_Event event;
             controllers_.update();
             saveSettledMemoryCards();
+            handleRemoteHotkeys();
             if (SDL_WaitEventTimeout(&event, 2)) {
                 switch (event.type) {
                     case SDL_EVENT_QUIT:     quit(); break;
@@ -138,6 +143,13 @@ void PlaystationEnvironment::boot() {
         }
     }
 
+    {
+        // Remote access may be waiting for a restart.
+        const std::lock_guard guard(restartMutex_);
+        bootRunning_.store(false, std::memory_order_release);
+    }
+    restartCondition_.notify_all();
+    remoteAccess_.stop();
     powerOff();
     saveMemoryCards();
     soundOutput_.close();
@@ -145,11 +157,6 @@ void PlaystationEnvironment::boot() {
     display_.close();
     if (cursorWasVisible)
         SDL_ShowCursor();
-    {
-        const std::lock_guard guard(restartMutex_);
-        bootRunning_.store(false, std::memory_order_release);
-    }
-    restartCondition_.notify_all();
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
 
@@ -183,12 +190,15 @@ void PlaystationEnvironment::resetHardware() {
     mdec_.reset();
     serialPort_.reset();
     controllers_.clearRemoteState();
+    controllers_.advanceFrame(0);
     plugPads();
     for (MemoryCard &card : memoryCards_)
         card.reset();
     interrupts_.setMask(interruptBit(Interrupt::VBlank));
     attention_.store(false, std::memory_order_release);
     handlingInterrupts_ = false;
+    lockstep_           = false;
+    resting_            = false;
 }
 
 void PlaystationEnvironment::powerOff() {
@@ -278,7 +288,8 @@ void PlaystationEnvironment::reportCPUStarted() {
 }
 
 int PlaystationEnvironment::cpuThreadEntry(void *data) {
-    auto *self = static_cast<PlaystationEnvironment *>(data);
+    auto *self         = static_cast<PlaystationEnvironment *>(data);
+    self->cpuThreadId_ = std::this_thread::get_id();
     self->reportCPUStarted();
     try {
         self->run();
@@ -320,6 +331,14 @@ void PlaystationEnvironment::onVBlank() {
         controllers_.setStickAsDirections(port, !pads_[port].analog());
     }
     display_.submit(gpu_);
+    if (lockstep() || pictureWanted_.load(std::memory_order_acquire)) {
+        const std::lock_guard guard(remoteMutex_);
+        gpu_.compose(picture_);
+        pictureWanted_.store(false, std::memory_order_release);
+    }
+    if (lockstep())
+        scheduler_.hold(Scheduler::HoldLockstep);
+    frameCondition_.notify_all();
     if (debugLog_.load(std::memory_order_relaxed) && SDL_GetTicksNS() >= nextLogNS_)
         logStatus();
 }
@@ -458,6 +477,7 @@ void PlaystationEnvironment::logStatus() {
 bool PlaystationEnvironment::attend() {
     attention_.store(false, std::memory_order_release);
     throwIfRestartRequested();
+    serveGTE();
     if (scheduler_.held(Scheduler::HoldInterrupt)) {
         const auto guard = scheduler_.lock();
         scheduler_.release(Scheduler::HoldInterrupt);
@@ -470,7 +490,7 @@ bool PlaystationEnvironment::attend() {
     }
     handlingInterrupts_ = true;
     struct Reset { // also when a restart leaves the handler by exception
-        bool &flag;
+        std::atomic<bool> &flag;
         ~Reset() {
             flag = false;
         }
@@ -501,6 +521,126 @@ void PlaystationEnvironment::waitForInterrupt() {
         const std::uint32_t seen = wakeGeneration_.load(std::memory_order_acquire);
         if (attend() || shouldQuit())
             return;
+        resting_.store(true, std::memory_order_release);
         wakeGeneration_.wait(seen, std::memory_order_acquire);
+        resting_.store(false, std::memory_order_release);
+    }
+}
+
+void PlaystationEnvironment::rest(std::uint64_t nanoseconds) {
+    resting_.store(true, std::memory_order_release);
+    SDL_DelayNS(nanoseconds);
+    resting_.store(false, std::memory_order_release);
+}
+
+// ── For remote access ────────────────────────────────────────────────────────
+
+/// Waits until @p done, looking again at every VBlank and about once a millisecond.
+/// False when it may not go on.
+bool PlaystationEnvironment::waitFor(const std::function<bool()> &done, const GoOn &goOn) {
+    std::mutex       alone; // only for the condition's sake: a VBlank missed is made up for
+    std::unique_lock guard(alone);
+    while (!done()) {
+        if (!goOn())
+            return false;
+        frameCondition_.wait_for(guard, std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+/// With it on the console stops at each VBlank, and stepFrame() lets it go on to the
+/// next one. Returns once it has stopped.
+bool PlaystationEnvironment::setLockstep(bool enabled, const GoOn &goOn) {
+    lockstep_.store(enabled, std::memory_order_release);
+    if (enabled && waitFor([this] { return scheduler_.held(Scheduler::HoldLockstep); }, goOn)) {
+        letCPUFinish(goOn);
+        return true;
+    }
+    lockstep_.store(false, std::memory_order_release);
+    const auto lock = scheduler_.lock();
+    scheduler_.release(Scheduler::HoldLockstep);
+    return !enabled;
+}
+
+bool PlaystationEnvironment::stepFrame(const GoOn &goOn) {
+    const std::uint64_t frame = gameUptimeFrames();
+    {
+        const auto lock = scheduler_.lock();
+        scheduler_.release(Scheduler::HoldLockstep);
+    }
+    if (!waitFor([&] { return gameUptimeFrames() != frame && scheduler_.held(Scheduler::HoldLockstep); }, goOn))
+        return false;
+    letCPUFinish(goOn);
+    return true;
+}
+
+/// With the clock stopped at VBlank, waits until the program has handled that and has
+/// done what it can. A program that waits in a loop of its own cannot be told from one
+/// that is working, so it gets a moment.
+void PlaystationEnvironment::letCPUFinish(const GoOn &goOn) {
+    using Clock = std::chrono::steady_clock;
+    // With its interrupts off, the program will not handle the VBlank at all for now.
+    const auto patience = Clock::now() + std::chrono::milliseconds(100);
+    waitFor([&] {
+        return (interrupts_.pending() == 0 && !attention_.load() && !handlingInterrupts_.load()) || Clock::now() >= patience;
+    }, goOn);
+    const auto moment = Clock::now() + std::chrono::milliseconds(10);
+    waitFor([&] { return (resting_.load() && !attention_.load()) || Clock::now() >= moment; }, goOn);
+}
+
+/// What the television shows from the next VBlank on; in lockstep, from the last one.
+Picture PlaystationEnvironment::nextPicture(const GoOn &goOn) {
+    const bool stopped = scheduler_.held(Scheduler::HoldLockstep);
+    if (!stopped) {
+        pictureWanted_.store(true, std::memory_order_release);
+        if (!waitFor([this] { return !pictureWanted_.load(std::memory_order_acquire); }, goOn)) {
+            // No VBlank comes, for example at a breakpoint.
+            const auto            lock = scheduler_.lock();
+            const std::lock_guard guard(remoteMutex_);
+            gpu_.compose(picture_);
+        }
+    }
+    const std::lock_guard guard(remoteMutex_);
+    return picture_;
+}
+
+/// The GTE belongs to the CPU thread, which copies it when it next calls pace().
+bool PlaystationEnvironment::copyGTE(GTE &copy, const GoOn &goOn) {
+    gteWanted_.store(true, std::memory_order_release);
+    wakeCPU();
+    if (!waitFor([this] { return !gteWanted_.load(std::memory_order_acquire); }, goOn))
+        return false;
+    const std::lock_guard guard(remoteMutex_);
+    copy = gteCopy_;
+    return true;
+}
+
+void PlaystationEnvironment::serveGTE() {
+    if (!gteWanted_.load(std::memory_order_acquire))
+        return;
+    const std::lock_guard guard(remoteMutex_);
+    gteCopy_ = gte_;
+    gteWanted_.store(false, std::memory_order_release);
+}
+
+bool PlaystationEnvironment::pressOptionHotkey(OptionHotkeyCode code, const GoOn &goOn) {
+    const std::uint32_t handled = hotkeysHandled_.load(std::memory_order_acquire);
+    {
+        const std::lock_guard guard(remoteMutex_);
+        hotkeys_.push_back(code);
+    }
+    return waitFor([&] { return hotkeysHandled_.load(std::memory_order_acquire) != handled; }, goOn);
+}
+
+void PlaystationEnvironment::handleRemoteHotkeys() {
+    std::vector<OptionHotkeyCode> codes;
+    {
+        const std::lock_guard guard(remoteMutex_);
+        codes.swap(hotkeys_);
+    }
+    for (const OptionHotkeyCode &code : codes) {
+        if (debugUtilities_)
+            handleOptionHotkey(code);
+        hotkeysHandled_.fetch_add(1, std::memory_order_release);
     }
 }

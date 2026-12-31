@@ -63,7 +63,7 @@ class RecompiledEnvironment : public PlaystationEnvironment {
     /// example in WaitEvent.
     virtual void idle() {
         pace();
-        SDL_DelayNS(50'000);
+        rest(50'000);
     }
     /// The program ended itself, or crashed (@p code is negative).
     virtual void onExit(int code);

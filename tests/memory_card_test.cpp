@@ -4,6 +4,7 @@
 #include "support/Check.hpp"
 #include "support/HeadlessConsole.hpp"
 #include "support/TestDisc.hpp"
+#include "support/Offline.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -157,7 +158,7 @@ void files() {
 }
 
 /// While a game runs, files are written a moment after the last change.
-class Saving final : public PlaystationEnvironment {
+class Saving final : public Offline<> {
     public:
     std::filesystem::path path = kFolder / "running.mcr";
 

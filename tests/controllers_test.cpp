@@ -4,6 +4,7 @@
 #include "config/controls/ControlsConfigUI.hpp"
 #include "support/Check.hpp"
 #include "support/HeadlessConsole.hpp"
+#include "support/Offline.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -380,7 +381,7 @@ void menu() {
 
 /// A game that drives the pad and its motors while a gamepad is being moved, and
 /// changes its configuration too: no thread may end up waiting for another.
-class Busy final : public PlaystationEnvironment {
+class Busy final : public Offline<> {
     public:
     std::atomic<bool> running{false};
     int               analogSeen = 0;

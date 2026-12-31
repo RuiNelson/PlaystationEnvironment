@@ -431,7 +431,6 @@ void Controllers::clearRemoteState() {
         player.running.reset();
         player.waiting.reset();
     }
-    frame_ = 0; // a restart counts from the beginning too
 }
 
 std::uint64_t Controllers::queueRemotePress(unsigned index, const PadState &buttons, std::uint32_t frames) {

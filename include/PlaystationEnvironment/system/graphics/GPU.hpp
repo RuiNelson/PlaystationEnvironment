@@ -7,6 +7,7 @@
 #include "system/memory/IODevice.hpp"
 #include "system/timing/VideoTiming.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -60,6 +61,17 @@ class GPU final : public IODevice, public DMADevice {
         bool     trueColor = false; ///< 24 bits a dot
     };
     DisplayArea displayArea() const;
+
+    /// The settings as commands have made them, for debugging.
+    struct Settings {
+        std::array<p_word, 6> drawing{}; ///< the parameters of GP0(E1h) to GP0(E6h)
+        p_word                start = 0, across = 0, down = 0, mode = 0; ///< of GP1(05h) to GP1(08h)
+    };
+    Settings settings() const {
+        Settings all{.start = displayStart_, .across = displayAcross_, .down = displayDown_, .mode = displayMode_};
+        std::copy_n(environment_.begin() + 1, all.drawing.size(), all.drawing.begin());
+        return all;
+    }
 
     /// Puts the current picture into @p out: the display area where it lies on
     /// a television, black around it.

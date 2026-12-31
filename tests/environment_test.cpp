@@ -2,6 +2,7 @@
 
 #include "support/Check.hpp"
 #include "support/TestDisc.hpp"
+#include "support/Offline.hpp"
 #include "system/PlaystationEnvironment.hpp"
 
 #include <atomic>
@@ -35,7 +36,7 @@ class Watchdog {
     std::thread       thread_;
 };
 
-class FrameCounter final : public PlaystationEnvironment {
+class FrameCounter final : public Offline<> {
     public:
     std::chrono::steady_clock::duration took{};
     int                                 frames  = 0;
@@ -71,7 +72,7 @@ void frameRate() {
 }
 
 /// Time must not pass on the console while its program is stopped.
-class Stopped final : public PlaystationEnvironment {
+class Stopped final : public Offline<> {
     protected:
     void run() override {
         waitForInterrupt();
@@ -85,7 +86,7 @@ class Stopped final : public PlaystationEnvironment {
     }
 };
 
-class OtherInterrupts final : public PlaystationEnvironment {
+class OtherInterrupts final : public Offline<> {
     public:
     int  timers = 0;
     int  dma    = 0;
@@ -126,7 +127,7 @@ class OtherInterrupts final : public PlaystationEnvironment {
 };
 
 /// The CPU's own switch holds interrupts back without losing them.
-class Masked final : public PlaystationEnvironment {
+class Masked final : public Offline<> {
     public:
     int frames = 0;
 
@@ -154,7 +155,7 @@ class Masked final : public PlaystationEnvironment {
     bool enabled_ = true;
 };
 
-class Restarted final : public PlaystationEnvironment {
+class Restarted final : public Offline<> {
     public:
     std::atomic<int> runs{0};
     int              resets = 0;
@@ -196,7 +197,7 @@ void restart() {
     CHECK_EQUAL(game.powers, 3);
 }
 
-class Endless final : public PlaystationEnvironment {
+class Endless final : public Offline<> {
     public:
     std::atomic<bool> started{false};
 
@@ -220,7 +221,7 @@ void quitting() {
 }
 
 /// Keys as SDL would deliver them: captures, the debug hook, restart and quit.
-class Keys final : public PlaystationEnvironment {
+class Keys final : public Offline<> {
     public:
     std::atomic<int> runs{0};
     std::atomic<int> hotkeys{0};
@@ -273,7 +274,7 @@ void hotkeys() {
 
 /// Reads from a disc by its interrupts, while an audio track is read for the
 /// loudspeakers and the pads and the display go on.
-class DiscGame final : public PlaystationEnvironment {
+class DiscGame final : public Offline<> {
     public:
     int         sectors = 0;
     int         reports = 0;
@@ -381,7 +382,7 @@ void discGame() {
 
 /// Plays pictures as a video player does, each part asked for in the interrupt that
 /// ends the one before.
-class PictureDecoder final : public PlaystationEnvironment {
+class PictureDecoder final : public Offline<> {
     public:
     static constexpr p_word kParts = 10, kPictures = 5;
     p_word                  parts  = 0;
@@ -410,7 +411,7 @@ class PictureDecoder final : public PlaystationEnvironment {
     }
     void onInterrupt(Interrupt source) override {
         if (source != Interrupt::DMA)
-            return PlaystationEnvironment::onInterrupt(source);
+            return Offline::onInterrupt(source);
         memory().writeWord(0x1F8010F4, 0x02820000);
         if (++parts % kParts != 0)
             next();
