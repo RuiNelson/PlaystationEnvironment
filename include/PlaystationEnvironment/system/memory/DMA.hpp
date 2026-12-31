@@ -22,6 +22,12 @@ class DMADevice {
     }
     virtual void dmaWrite(std::span<const p_word> words) = 0; ///< RAM to device
     virtual void dmaRead(std::span<p_word> words)        = 0; ///< device to RAM
+    /// Asked before dmaRead(), for as many words. A device whose words do not go to RAM
+    /// one after the other says how far from its turn each one goes, and returns true.
+    virtual bool dmaOrder(std::span<int> offsets) {
+        (void)offsets;
+        return false;
+    }
     /// About how long a word takes, in CPU cycles.
     virtual unsigned dmaCyclesPerWord() const {
         return 1;

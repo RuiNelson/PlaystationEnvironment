@@ -376,6 +376,53 @@ void discGame() {
 
 } // namespace
 
+/// Plays pictures as a video player does, each part asked for in the interrupt that
+/// ends the one before.
+class PictureDecoder final : public PlaystationEnvironment {
+    public:
+    static constexpr p_word kParts = 10, kPictures = 5;
+    p_word                  parts  = 0;
+
+    protected:
+    void run() override {
+        constexpr p_word kInput = 0x100000, kWords = 32 * 15; // grey blocks of 15 bits, 4 of 6 with pixels
+        for (p_word i = 0; i < kWords; ++i)
+            memory().writeWord(0x80000000 + kInput + 4 * i, 0xFE000000);
+        memory().writeWord(0x1F801074, memory().readWord(0x1F801074) | 8);
+        memory().writeWord(0x1F8010F0, 0x88);
+        memory().writeWord(0x1F8010F4, 0x00820000);
+        for (p_word picture = 1; picture <= kPictures; ++picture) {
+            memory().writeWord(0x1F801824, 0x80000000);
+            memory().writeWord(0x1F801824, 0x60000000);
+            memory().writeWord(0x1F801820, 0x38000000 | kWords);
+            memory().writeWord(0x1F801080, kInput);
+            memory().writeWord(0x1F801084, kWords / 32 << 16 | 32);
+            memory().writeWord(0x1F801088, 0x01000201);
+            next();
+            while (parts < picture * kParts)
+                waitForInterrupt();
+            CHECK_EQUAL(memory().readWord(0x1F801824) >> 29, 4u);
+            CHECK_EQUAL(memory().readWord(0x80000000 + kOutput + 4 * (kParts * kPart * 32 - 1)), 0x42104210u);
+        }
+    }
+    void onInterrupt(Interrupt source) override {
+        if (source != Interrupt::DMA)
+            return PlaystationEnvironment::onInterrupt(source);
+        memory().writeWord(0x1F8010F4, 0x02820000);
+        if (++parts % kParts != 0)
+            next();
+    }
+
+    private:
+    static constexpr p_word kOutput = 0x140000, kPart = 32; // blocks of 32 words
+
+    void next() {
+        memory().writeWord(0x1F801090, kOutput + parts % kParts * kPart * 128);
+        memory().writeWord(0x1F801094, kPart << 16 | 32);
+        memory().writeWord(0x1F801098, 0x01000200);
+    }
+};
+
 int main() {
     const Watchdog watchdog;
     discGame();
@@ -387,6 +434,11 @@ int main() {
         CHECK_EQUAL(game.dma, 1);
     }
     Masked{}.boot();
+    {
+        PictureDecoder game;
+        game.boot();
+        CHECK_EQUAL(game.parts, PictureDecoder::kParts * PictureDecoder::kPictures);
+    }
     restart();
     quitting();
     hotkeys();

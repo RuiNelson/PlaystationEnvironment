@@ -7,14 +7,15 @@ checklist as work goes on.
 
 Last updated: 2026-12-31.
 
-**Stages 1 to 6 are done.** The library opens a window and draws, plays sound, has
+**Stages 1 to 7 are done.** The library opens a window and draws, plays sound, has
 the GTE, takes input from keyboards and gamepads as digital pads or DualShocks,
-reads discs, and runs real PS1 programs through a test interpreter: seven PSn00bSDK
-examples, one of them started from a disc, give the same picture as Beetle PSX in
-every pixel, and the two with sound the same sound in every sample. All tests pass
+reads discs, decodes pictures, and runs real PS1 programs through a test interpreter:
+eight PSn00bSDK examples, one of them started from a disc, give the same picture as
+Beetle PSX in every pixel, and the two with sound the same sound in every sample. All tests pass
 in the shared and static variants and under the address and thread sanitizers. Only
 this Mac has been tried, not Linux or Windows, no real gamepad (the tests use
-virtual ones), and no game: the discs are made up.
+virtual ones), and no game: the discs are made up. No video from a disc has been
+played either.
 
 - [x] 1. Base, and the Beetle PSX tool
 - [x] 2. GPU
@@ -22,21 +23,21 @@ virtual ones), and no game: the discs are made up.
 - [x] 4. Pads
 - [x] 5. SPU
 - [x] 6. CD-ROM
-- [ ] 7. MDEC
+- [x] 7. MDEC
 - [ ] 8. Memory cards
 - [ ] 9. Remote access and Python client
 - [ ] 10. Docs
 
 ### Where to resume
 
-Stage 7, the MDEC. What the earlier stages left for it:
+Stage 8, the memory cards. What the earlier stages left for it:
 
-- `DMA::setDevice()` connects its two channels. A device can keep one waiting with
-  `dmaReady()` and let it go on with `DMA::resume()`, which nothing uses yet.
-- `Scheduler::Event` needs an entry if decoding is to take time.
-- `mdec/mdecimage` is the example to run. `generate_gpu.py` and `generate_spu.py`
-  show how to compare random data with Beetle; `image`-like results fit in
-  `record.py`.
+- `SerialPort::attach()` takes several devices for a port: a card goes next to the pad
+  there, and answers to another first byte (81h). `Pad` shows how a device is written.
+- `pad` in `record.py` sends any bytes to a port, so it can record a card's answers too.
+  Whether `beetle_run` gives Beetle a card, and with what on it, is still to be checked.
+- The kernel's card functions are not there yet. Its file functions in
+  `src/system/bios/BiosFiles.cpp` know only the disc; `bu00:` and `bu10:` belong there.
 
 Known limits of what is there:
 
@@ -44,6 +45,8 @@ Known limits of what is there:
   modelled.
 - Kernel functions for memory cards come with stage 8. Until then they are logged
   by name and return 0.
+- The MDEC takes 512 cycles for every block, a console's average. PSn00bSDK's
+  `mdec/strvideo` needs a video file that the SDK does not have, so it was not tried.
 - The disc drive accepts any disc, never makes a read error, and knows only one
   session. LibCrypt data (SBI files), Video CD commands and playing XA from memory
   are not there. Seek times are rough guesses: psx-spx has none.
@@ -109,10 +112,10 @@ and builds unmodified on this Mac in a few seconds:
 - its EXE loader sits in expansion region 1, which therefore reads as zero.
 
 **PSn00bSDK examples:** all nine that the plan relies on build.
-`beginner/hello`, `graphics/gte`, `graphics/balls`, `demos/n00bdemo`, `io/pads` and
-`sound/vagsample` give Beetle's picture exactly, and the last one its sound too.
+`beginner/hello`, `graphics/gte`, `graphics/balls`, `demos/n00bdemo`, `io/pads`,
+`mdec/mdecimage` and `sound/vagsample` give Beetle's picture exactly, and the last one its sound too.
 `system/timer` shows
-counter values, which are close but not the same; `mdec/mdecimage` needs stage 7.
+counter values, which are close but not the same.
 `cdrom/cdxa` gives Beetle's picture and sound, from a disc that
 `build_examples.sh` makes for it, and `cdrom/cdbrowse` lists the tests' disc.
 
@@ -138,8 +141,8 @@ counter values, which are close but not the same; `mdec/mdecimage` needs stage 7
   shown. Sony-style `VSync` waits for it, so getting it wrong breaks such programs.
 
 The rasteriser matched Beetle pixel for pixel on 1240 pictures of random
-primitives, and the GTE on 872,000 random register states, besides those the
-tests keep.
+primitives, the GTE on 872,000 random register states, and the MDEC on 18,080 random
+pictures, besides those the tests keep.
 
 Where Beetle and psx-spx disagree, the library follows psx-spx:
 
@@ -153,6 +156,8 @@ Where Beetle and psx-spx disagree, the library follows psx-spx:
   of passing it for one sample; ADPCM shifts 13-15 count as 9; the interrupt needs
   the SPU turned on; single bytes can be read at odd addresses and not written; and
   the status shows transfer requests and the busy flag;
+- MDEC: the status has the number of the current block, and a 0 in a quantisation
+  table makes a 0;
 - disc drive: with the filter on, real-time sound that is not played is left out;
   command 1Fh does not exist; Forward and Backward fail unless it is playing; and
   XA-ADPCM rounds once for each sample, not for each of the filter's two terms.
@@ -166,6 +171,16 @@ Beetle, which cites tests on a console for some of them: how ADPCM, interpolatio
 reverb round, when a voice reads its data, the four samples before a voice starts, and
 an exponential rise slowing down at 6000h itself. The noise timer has the rate of
 psx-spx but, as in Beetle, a new rate counts at once.
+
+psx-spx is unsure how the MDEC rounds, so that follows Beetle too: coefficients keep 4
+bits of fraction and move half a step towards zero, each pass of the transform rounds,
+and results wrap at 9 bits before they are limited to 8. Three more things about it:
+
+- a new decoding command drops the pixels that have not been read;
+- psx-spx says status bit 30 is also set once the last word has been received, but not
+  until when. As in Beetle, it only means that the input is full;
+- a picture without colour that ends with less than 32 words is given to DMA all the
+  same. Beetle would wait for ever.
 
 ## Source to reuse
 

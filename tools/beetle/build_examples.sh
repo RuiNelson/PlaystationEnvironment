@@ -16,7 +16,7 @@ export PATH
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$output"
-for example in beginner/hello graphics/gte graphics/balls demos/n00bdemo sound/vagsample io/pads; do
+for example in beginner/hello graphics/gte graphics/balls demos/n00bdemo sound/vagsample io/pads mdec/mdecimage; do
     name=$(basename "$example")
     cp -R "$sdk/share/psn00bsdk/examples/$example" "$work/$name-source"
     # It waits for the SPU's busy flag between two uploads, which Beetle never sets:

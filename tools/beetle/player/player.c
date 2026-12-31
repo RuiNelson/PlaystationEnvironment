@@ -9,7 +9,8 @@
  * Operations at SCRIPT_BASE, four words each: code, address, value, mask.
  * OP_GP0 is followed by its `value` data words, padded to a multiple of four;
  * OP_PAD by its `value` bytes and OP_SRAM by its `value` halfwords, one to a
- * word, likewise. So is OP_CD, by its `value` bytes, command first.
+ * word, likewise. So is OP_CD, by its `value` bytes, command first, and OP_MDEC, by
+ * the `value` words for the MDEC.
  * Results at RESULT_BASE: DONE_MAGIC once finished, the number of result words,
  * then one word per read and two pixels a word per image.
  */
@@ -22,7 +23,7 @@ typedef unsigned int   u32;
 #define RESULT_BASE 0x80100000u
 #define DONE_MAGIC  0x454E4F44u /* "DONE" */
 
-enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE, OP_PAD, OP_SRAM, OP_SREAD, OP_NOISE, OP_CD, OP_CDREAD };
+enum { OP_END, OP_W8, OP_W16, OP_W32, OP_R8, OP_R16, OP_R32, OP_WAIT, OP_UNTIL, OP_GP0, OP_IMAGE, OP_GTE, OP_PAD, OP_SRAM, OP_SREAD, OP_NOISE, OP_CD, OP_CDREAD, OP_MDEC };
 
 #define GP0     (*(volatile u32 *)0xBF801810u)
 #define GP1     (*(volatile u32 *)0xBF801814u)
@@ -303,6 +304,32 @@ static u32 cd_read(u32 mode, u32 time, u32 count, volatile u32 *result) {
     return count * words;
 }
 
+/* ── MDEC ─────────────────────────────────────────────────────────────────
+ * Sends a command and its `count` words, and takes `wanted` words of what comes
+ * out, by DMA. The tests do the same: tests/support/RegisterScript.hpp. */
+
+#define MDEC_COMMAND (*(volatile u32 *)0xBF801820u)
+#define MDEC_STATUS  (*(volatile u32 *)0xBF801824u)
+#define DMA_REG(channel, n) (*(volatile u32 *)(0xBF801080u + 0x10 * (channel) + 4 * (n)))
+
+static void mdec(u32 command, const volatile u32 *words, u32 count, u32 wanted, volatile u32 *result) {
+    DPCR |= 0x00000088;
+    MDEC_STATUS   = 0x60000000;
+    MDEC_COMMAND  = command;
+    DMA_REG(0, 0) = (u32)words & 0x1FFFFF;
+    DMA_REG(0, 1) = 0x10 | (count / 0x10) << 16;
+    DMA_REG(0, 2) = 0x01000201;
+    if (wanted != 0) {
+        DMA_REG(1, 0) = (u32)result & 0x1FFFFF;
+        DMA_REG(1, 1) = 0x20 | (wanted / 0x20) << 16;
+        DMA_REG(1, 2) = 0x01000200;
+    }
+    while ((DMA_REG(0, 2) | DMA_REG(1, 2)) & 0x01000000) {
+    }
+    while (MDEC_STATUS & 0x20000000) {
+    }
+}
+
 /* About `cycles` CPU cycles: two instructions a turn, from the I-cache. */
 static void spin(u32 cycles) {
     u32 turns = cycles / 2;
@@ -376,6 +403,11 @@ __attribute__((section(".start"), used, noreturn)) void _start(void) {
                 op += (value + 3) & ~3u;
                 continue;
             case OP_CDREAD: count += cd_read(address, value, mask, result + 2 + count); continue;
+            case OP_MDEC:
+                mdec(address, op + 4, value, mask, result + 2 + count);
+                count += mask;
+                op += (value + 3) & ~3u;
+                continue;
             case OP_NOISE: read = noise_level(); break;
             default:
                 result[1] = count;

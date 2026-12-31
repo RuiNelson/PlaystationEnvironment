@@ -37,6 +37,10 @@ A script is a text file, one operation per line; addresses and values are hex:
                                      "-" stands for an interrupt that does not come
     cdread 80 000200 4 = 1A2B3C4D    read 4 sectors from 00:02:00 on in mode 80h; the
                                      CRC-32 of what was read is recorded
+    mdec 3C000010 60 AB12... = 1A2B3C4D   send the MDEC a command and its data, in bytes, a
+                                     multiple of 40h, by DMA. 60h words, a multiple
+                                     of 20h, come out; their CRC-32 is recorded.
+                                     With 0 for none there is no result
     listen 4000 = 1A2B3C4D           4000h samples of the finished sound, from the
                                      first that is not silent in the whole script,
                                      as Beetle gives them: at 3/4 of the volume.
@@ -46,8 +50,8 @@ Scripts are updated in place. The C++ tests replay the same files on this
 library's hardware and compare the reads (tests/support/RegisterScript.hpp).
 With --check nothing is written, and a changed result is an error. With --dump
 the images are also written out as SCRIPT-LINE.ppm, to look at or to compare
-with the ones a test writes to $IMAGE_DUMP_DIR; sound and sound RAM as
-SCRIPT-LINE.raw, 16 bits a sample.
+with the ones a test writes to $IMAGE_DUMP_DIR; sound, sound RAM and what the MDEC
+gave as SCRIPT-LINE.raw, 16 bits a sample.
 """
 
 from __future__ import annotations
@@ -70,7 +74,7 @@ MAX_SCRIPT = 0x80100000 - SCRIPT_BASE - 16
 MAX_RESULTS = (0x1F0000 - RESULT_BASE) // 4
 DONE = 0x454E4F44
 CODES = {"end": 0, "w8": 1, "w16": 2, "w32": 3, "r8": 4, "r16": 5, "r32": 6, "wait": 7, "until": 8, "gp0": 9, "image": 10, "gte": 11, "pad": 12,
-         "sram": 13, "sread": 14, "noise": 15, "cd": 16, "cdread": 17}
+         "sram": 13, "sread": 14, "noise": 15, "cd": 16, "cdread": 17, "mdec": 18}
 CD_ANSWER_WORDS = 6
 READ = re.compile(
     r"^(?P<op>r8|r16|r32)\s+(?P<address>[0-9A-Fa-f]+)"
@@ -91,6 +95,10 @@ NOISE = re.compile(r"^noise(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$")
 CD = re.compile(r"^cd\s+(?P<bytes>(?:[0-9A-Fa-f]{2})+)(?:\s+(?P<count>[0-9]+))?(?:\s*=\s*(?P<value>[-0-9A-Fa-f: ]+))?$")
 CDREAD = re.compile(
     r"^cdread\s+(?P<mode>[0-9A-Fa-f]{2})\s+(?P<time>[0-9A-Fa-f]{6})\s+(?P<count>[0-9A-Fa-f]+)"
+    r"(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$"
+)
+MDEC = re.compile(
+    r"^mdec\s+(?P<command>[0-9A-Fa-f]+)\s+(?P<count>[0-9A-Fa-f]+)\s+(?P<bytes>(?:[0-9A-Fa-f]{2})+)"
     r"(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$"
 )
 LISTEN = re.compile(r"^listen\s+(?P<count>[0-9A-Fa-f]+)(?:\s*=\s*(?P<value>[0-9A-Fa-f]+))?$")
@@ -144,6 +152,14 @@ def parse(path: Path) -> tuple[list[str], bytes, list[tuple[int, re.Match[str]]]
             elif match := CDREAD.match(text):
                 operation = (CODES["cdread"], *(int(match[name], 16) for name in ("mode", "time", "count")))
                 reads.append((index, match))
+            elif match := MDEC.match(text):
+                sent, wanted = bytes.fromhex(match["bytes"]), int(match["count"], 16)
+                if len(sent) % 64 or wanted % 32:
+                    raise ValueError
+                words = struct.unpack(f"<{len(sent) // 4}I", sent)
+                operation = (CODES["mdec"], int(match["command"], 16), len(words), wanted, *words)
+                if wanted:
+                    reads.append((index, match))
             elif fields == ["disc"]:
                 options += ["disc"]
                 continue
@@ -196,6 +212,8 @@ def result_words(match: re.Match[str]) -> int:
         return int(match["count"], 16) * (0x249 if int(match["mode"], 16) & 0x20 else 0x200)
     if match.re is SREAD:
         return int(match["count"], 16) // 2
+    if match.re is MDEC:
+        return int(match["count"], 16)
     return (int(match["w"], 16) * int(match["h"], 16) + 1) // 2 if match.re is IMAGE else 1
 
 
@@ -281,8 +299,8 @@ def record(path: Path, runner: Path, player: bytes, work: Path, check: bool,
             value = zlib.crc32(pixels)
             if dump:
                 write_ppm(dump / f"{path.stem}-{index + 1}.ppm", width, pixels)
-        elif match.re in (LISTEN, SREAD, CDREAD):
-            count = 2 * result_words(match) if match.re is CDREAD else int(match["count"], 16)
+        elif match.re in (LISTEN, SREAD, CDREAD, MDEC):
+            count = 2 * result_words(match) if match.re in (CDREAD, MDEC) else int(match["count"], 16)
             data = sound_from(output / "sound.wav", count) if match.re is LISTEN else ram[at : at + 2 * count]
             if match.re is LISTEN and len(data) != 4 * count:
                 sys.exit(f"{path}:{index + 1}: only {len(data) // 4} samples after the first sound")

@@ -10,6 +10,7 @@
 #include "system/graphics/Display.hpp"
 #include "system/graphics/GPU.hpp"
 #include "system/gte/GTE.hpp"
+#include "system/mdec/MDEC.hpp"
 #include "system/memory/DMA.hpp"
 #include "system/memory/SystemMemory.hpp"
 #include "system/sound/SPU.hpp"
@@ -299,6 +300,7 @@ class PlaystationEnvironment {
     Display             display_;
     SPU                 spu_;
     CDROM               cdrom_;
+    MDEC                mdec_;
     SoundOutput         soundOutput_;
     GTE                 gte_;
     Controllers         controllers_;

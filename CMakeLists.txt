@@ -236,6 +236,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     playstation_environment_test(controllers)
     playstation_environment_test(spu)
     playstation_environment_test(cdrom)
+    playstation_environment_test(mdec)
 
     # Writes the tests' disc to a file, to give the same one to Beetle PSX.
     add_executable(playstation_environment_test_disc tests/programs/test_disc.cpp)

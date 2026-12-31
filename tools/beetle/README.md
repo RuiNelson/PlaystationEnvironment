@@ -75,8 +75,8 @@ The `cd*.regs` scripts need the tests' disc: add
 
 The drawing scripts, `gpu_*.regs`, are written by `generate_gpu.py`: random
 primitives, the same ones every time. `generate_spu.py` does the same with random
-voices, for `spu_*.regs`. To check more than the tests keep, give it
-a seed and a temporary folder, record the result, and pass the files to the
+voices, for `spu_*.regs`, and `generate_mdec.py` with compressed blocks, for
+`mdec_*.regs`. To check more than the tests keep, give one of them a seed and a temporary folder, record the result, and pass the files to the
 registers test:
 
 ```bash

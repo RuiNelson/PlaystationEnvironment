@@ -70,6 +70,7 @@ class Scheduler {
         CDLater,
         CDDeliver,
         CDDrive,
+        MDEC,
         Count,
     };
 

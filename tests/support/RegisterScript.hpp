@@ -175,6 +175,39 @@ class DriveTalk {
     const Advance &advance_;
 };
 
+/// Sends the MDEC a command and its data, in bytes, and takes @p wanted words of what
+/// comes out, as tools/beetle/player/player.c does.
+template <typename Advance>
+std::vector<p_half> decodeByDMA(SystemMemory &memory, p_word command, const std::string &hex, p_word wanted,
+                                const Advance &advance) {
+    constexpr p_word kInput = 0x100000, kOutput = 0x140000;
+    const auto       count = static_cast<p_word>(hex.size() / 8);
+    for (p_word i = 0; i < count * 4; ++i)
+        memory.writeByte(kInput + i, static_cast<p_byte>(std::stoul(hex.substr(2 * i, 2), nullptr, 16)));
+    memory.writeWord(0x1F8010F0, memory.readWord(0x1F8010F0) | 0x88);
+    memory.writeWord(0x1F801824, 0x60000000);
+    memory.writeWord(0x1F801820, command);
+    memory.writeWord(0x1F801080, kInput);
+    memory.writeWord(0x1F801084, 0x10 | (count / 0x10) << 16);
+    memory.writeWord(0x1F801088, 0x01000201);
+    if (wanted != 0) {
+        memory.writeWord(0x1F801090, kOutput);
+        memory.writeWord(0x1F801094, 0x20 | (wanted / 0x20) << 16);
+        memory.writeWord(0x1F801098, 0x01000200);
+    }
+    int        patience = 1'000'000;
+    const auto busy     = [&memory] {
+        return ((memory.readWord(0x1F801088) | memory.readWord(0x1F801098)) & 0x01000000) != 0 ||
+               (memory.readWord(0x1F801824) & 0x20000000) != 0;
+    };
+    while (busy() && --patience != 0)
+        advance(40);
+    std::vector<p_half> halves(patience == 0 ? 0 : 2 * wanted);
+    for (p_word i = 0; i < halves.size(); ++i)
+        halves[i] = memory.readHalf(kOutput + 2 * i);
+    return halves;
+}
+
 /// Starts the console again with the tests' disc in the drive.
 inline void insertTestDisc(HeadlessConsole &console) {
     const auto folder = TestDisc::temporaryFolder();
@@ -411,15 +444,20 @@ inline int replayRegisterScript(HeadlessConsole &console, const std::string &pat
             }
             continue;
         }
-        if (name == "sread" || name == "listen" || name == "cdread") {
+        if (name == "sread" || name == "listen" || name == "cdread" || name == "mdec") {
             p_word      from = 0, count = 0, expected = 0;
-            std::string equals, mode, time;
-            if (name == "sread")
+            std::string equals, mode, time, data;
+            if (name == "sread" || name == "mdec")
                 text >> from;
             else if (name == "cdread")
                 text >> mode >> time;
-            text >> count >> equals >> expected;
-            const std::vector<p_half> halves = name == "sread"    ? sound.read(from, count)
+            text >> count;
+            if (name == "mdec")
+                text >> data;
+            if (name != "mdec" || count != 0)
+                text >> equals >> expected;
+            const std::vector<p_half> halves = name == "mdec"     ? decodeByDMA(memory, from, data, count, advance)
+                                               : name == "sread"    ? sound.read(from, count)
                                                : name == "cdread" ? drive.read(mode, time, count)
                                                                   : recording.first(count);
             if (const char *folder = std::getenv("IMAGE_DUMP_DIR")) {
@@ -428,9 +466,12 @@ inline int replayRegisterScript(HeadlessConsole &console, const std::string &pat
                                       std::to_string(number) + ".raw", std::ios::binary);
                 out.write(reinterpret_cast<const char *>(halves.data()), static_cast<std::streamsize>(halves.size() * 2));
             }
-            if (!text || crc32Of(halves) != expected) {
-                std::fprintf(stderr, "%s:%d: the sound%s differs from Beetle's\n", path.c_str(), number,
-                             name == "sread" ? " RAM" : name == "cdread" ? " or data from the disc" : "");
+            if (!text || (crc32Of(halves) != expected && !(name == "mdec" && count == 0))) {
+                std::fprintf(stderr, "%s:%d: the %s from Beetle's\n", path.c_str(), number,
+                             name == "mdec"     ? "decoded picture differs"
+                             : name == "sread"  ? "sound RAM differs"
+                             : name == "cdread" ? "sound or data from the disc differs"
+                                                : "sound differs");
                 ++failures;
             }
             continue;

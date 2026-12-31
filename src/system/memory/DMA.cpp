@@ -112,6 +112,7 @@ void DMA::moveBlocks(unsigned index) {
     const bool    inBlocks = (channel.control >> SyncModeShift & 3) != 0;
 
     std::vector<p_word> words(size);
+    std::vector<int>    offsets;
     std::uint64_t       moved = 0;
     while (channel.left != 0) {
         if (channel.device && !channel.device->dmaReady(toDevice)) {
@@ -130,10 +131,13 @@ void DMA::moveBlocks(unsigned index) {
                 channel.device->dmaWrite(words);
         } else {
             std::ranges::fill(words, 0);
-            if (channel.device)
+            offsets.assign(size, 0);
+            if (channel.device) {
+                channel.device->dmaOrder(offsets);
                 channel.device->dmaRead(words);
-            for (const p_word word : words) {
-                memory_.storeRAMWord(channel.next, word);
+            }
+            for (p_word i = 0; i < size; ++i) {
+                memory_.storeRAMWord(channel.next + static_cast<p_word>(offsets[i] * 4), words[i]);
                 channel.next += step;
             }
         }
