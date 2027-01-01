@@ -178,11 +178,33 @@ Load load(const Load &measured, const Work &work);
 void drawn(u32 list); ///< this one is being drawn now
 #endif
 
-/// Numbers from the PC's command line (--set 0=5), to look at something in particular. 0 on the console.
+/// For tests: the game has come to its end by itself, in a state with this checksum. The PC's program ends
+/// with it; on the console it is left at 801FFF88h, after a mark, and how many pictures there were and fields
+/// that they came too late.
 #ifdef __mips__
-constexpr s32 setting(u32) { return 0; }
+inline void finished(u32 checksum, u32 pictures, u32 late) {
+    write32(0x801FFF90, pictures);
+    write32(0x801FFF94, late);
+    write32(0x801FFF8C, checksum);
+    write32(0x801FFF88, 0x454E4421);
+}
+inline void note(s32, s32, s32, s32, s32, s32) {}
+inline void stepped(u32) {}
+/// Leaves a table for whoever looks into the console's memory: its address at 801FFF98h.
+inline void leave(const void *table) { write32(0x801FFF98, address(table)); }
 #else
-s32 setting(u32 which);
+void finished(u32 checksum, u32 pictures, u32 late);
+/// Six numbers for the log, with --trace.
+void note(s32 a, s32 b, s32 c, s32 d, s32 e, s32 f);
+/// The game has come to this step, for --steps.
+void stepped(u32 step);
+void leave(const void *table);
 #endif
+
+/// Numbers to look at something in particular, 0 at first: from the PC's command line (--set 0=5), or from
+/// sixteen words in a file SETTINGS.BIN on a disc made for a test.
+constexpr u32 kSettings = 16;
+s32  setting(u32 which);
+void setSettings(const s32 *all);
 
 } // namespace hw

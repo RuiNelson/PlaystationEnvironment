@@ -55,8 +55,8 @@ bool project(const Vector &place, s32 &x, s32 &y, s32 &depth);
 /// The line of the screen where something at an angle above the horizon is; less than 0 is below it.
 s32 row(s32 angle);
 
-/// A model that stands at a place. The size is 4096 for its own.
-void model(const Model &model, const Vector &place, s32 heading, s32 size = kOne);
+/// A model that stands at a place. The size is 4096 for its own. With @p through one sees half of what is behind.
+void model(const Model &model, const Vector &place, s32 heading, s32 size = kOne, bool through = false);
 
 /// Four corners in the world, joined by a surface: a, b above c, d. The code is that of the GPU
 /// for a shaded polygon with four corners, 0x38, or 0x3A for one that shines through half. kAdded
@@ -72,6 +72,8 @@ void shadow(const Vector &place, s32 radius);
 
 /// Rectangles over the picture. With @p through the picture behind is still half seen.
 void box(s32 x, s32 y, s32 width, s32 height, u32 color, bool through = false, u32 slot = kFront);
+/// Takes a grey away from the whole picture, up to 255 for black, or adds it, up to white.
+void fade(u32 grey, bool white = false);
 /// A round light at a place, which makes brighter what is behind: radius in 4096ths of a metre.
 void glow(const Vector &place, s32 radius, u32 color);
 
@@ -96,7 +98,7 @@ void careful(Node (&nodes)[4], u32 code, const Order &order);
 void project(Node &a, Node &b, Node &c);
 
 /// Batches of faces, whose points are on the screen already.
-void batches(const Model &model, const u32 *screen, const u32 *depths, const u32 *colors, const Order &order, bool near);
+void batches(const Model &model, const u32 *screen, const u32 *depths, const u32 *colors, const Order &order, bool near, bool through = false);
 /// Points, three at a time, to the screen.
 void transform(const Point *from, u32 count, u32 *screen, u32 *depths);
 

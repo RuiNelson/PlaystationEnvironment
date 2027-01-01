@@ -16,7 +16,7 @@ endif()
 # Each sees the headers of those below it and no others, on both machines.
 set(LOST_ISLAND_LAYERS clib hw engine game)
 set(LOST_ISLAND_clib src/memory.c src/numbers.c src/text.c)
-set(LOST_ISLAND_hw src/disc.cpp src/gpu.cpp src/machine.cpp src/serial.cpp)
+set(LOST_ISLAND_hw src/disc.cpp src/gpu.cpp src/machine.cpp src/serial.cpp src/spu.cpp)
 file(GLOB LOST_ISLAND_engine RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/engine" CONFIGURE_DEPENDS engine/src/*.cpp)
 file(GLOB LOST_ISLAND_game RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/game" CONFIGURE_DEPENDS game/src/*.cpp)
 
@@ -54,6 +54,10 @@ if(LOST_ISLAND_MIPS_COMPILER)
     set(program "${CMAKE_CURRENT_BINARY_DIR}/lost-island-ps1")
     set(machine -march=r3000 -mabi=32 -msoft-float -G0)
     set(common ${machine} -O2 -mfp32 -fno-pic -mno-abicalls -mno-check-zero-division -ffreestanding -Wall -Wextra)
+    option(LOST_ISLAND_PROFILE "The console's program counts where it spends its time; see tools/profiler.py" OFF)
+    if(LOST_ISLAND_PROFILE)
+        list(APPEND common -DLOST_ISLAND_PROFILE)
+    endif()
     # Else memcpy() would be made into a call of memcpy().
     set(c ${common} -std=c11 -fno-tree-loop-distribute-patterns)
     set(cxx ${common} -std=c++23 -fno-exceptions -fno-rtti -fno-threadsafe-statics)
@@ -97,7 +101,7 @@ endif()
 
 # ── The disc, for both ───────────────────────────────────────────────────────
 
-add_executable(lost_island_make_disc tools/make_disc.cpp)
+add_executable(lost_island_make_disc tools/make_disc.cpp tools/make_sounds.cpp)
 set(LOST_ISLAND_DISC "$<TARGET_FILE_DIR:lost_island>/lost-island-disc")
 file(GLOB LOST_ISLAND_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/*")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lost-island-disc.stamp"
@@ -117,7 +121,7 @@ if(BUILD_TESTING OR PROJECT_IS_TOP_LEVEL)
     add_executable(lost_island_engine_test tests/engine_test.cpp)
     target_link_libraries(lost_island_engine_test PRIVATE lost_island_engine)
     add_test(NAME lost_island_engine COMMAND lost_island_engine_test)
-    # It loads its disc, and goes on for five seconds.
-    add_test(NAME lost_island COMMAND lost_island --card none.mcr --port 0 --frames 300)
-    set_tests_properties(lost_island PROPERTIES TIMEOUT 60 ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+    # It plays itself, from the title to the end of the first part.
+    add_test(NAME lost_island COMMAND lost_island --card none.mcr --port 0 --turbo 30 --set 11=1 --frames 60000 --expect-end)
+    set_tests_properties(lost_island PROPERTIES TIMEOUT 240 ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
 endif()

@@ -162,8 +162,9 @@ source also makes a program for the console.
 
 ![A pelican on a bicycle in a town](docs/pelican.png)
 
-[`examples/lost_island`](examples/lost_island) is a game in the making: an open island at 320x240
-and 30 pictures a second, in four layers from a small C library up to the game.
+[`examples/lost_island`](examples/lost_island) is an action adventure on an open island, at 320x240
+and 30 pictures a second, in four layers from a small C library up to the game. Its first part can
+be played.
 
 ## Recompiled programs
 

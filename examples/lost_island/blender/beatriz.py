@@ -1,5 +1,5 @@
-"""Maria Beatriz: a slim young woman with golden braided hair and green eyes, in a plain linen dress
-with ochre trim, a laced belt, a short cape and leather shoes."""
+"""Maria Beatriz: a young woman, a little plump, with a round face, golden braided hair and green
+eyes, in a plain linen dress with ochre trim, a laced belt, a short cape and leather shoes."""
 
 from __future__ import annotations
 
@@ -20,11 +20,11 @@ JOINTS = [
     ("hips", None, (0, 0, 0.93)),
     ("chest", "hips", (0, 0, 1.08)),
     ("head", "chest", (0, 0.0, 1.47)),
-    ("arm_l", "chest", (-0.158, -0.005, 1.385)),
-    ("fore_l", "arm_l", (-0.196, -0.005, 1.13)),
-    ("arm_r", "chest", (0.158, -0.005, 1.385)),
-    ("fore_r", "arm_r", (0.196, -0.005, 1.13)),
-    ("stick", "fore_r", (0.203, 0.01, 0.845)),
+    ("arm_l", "chest", (-0.184, -0.005, 1.385)),
+    ("fore_l", "arm_l", (-0.224, -0.005, 1.13)),
+    ("arm_r", "chest", (0.184, -0.005, 1.385)),
+    ("fore_r", "arm_r", (0.224, -0.005, 1.13)),
+    ("stick", "fore_r", (0.232, 0.01, 0.845)),
     ("leg_l", "hips", (-0.085, 0, 0.90)),
     ("shin_l", "leg_l", (-0.085, 0, 0.47)),
     ("leg_r", "hips", (0.085, 0, 0.90)),
@@ -94,14 +94,14 @@ def body() -> Skin:
         thumb = [skin.point(fore, (side * x, y, z)) for x, y, z in ((0.230, 0.035, 0.885), (0.230, 0.03, 0.85), (0.222, 0.062, 0.835))]
         skin.both(thumb, SKIN)
 
-    slim(skin)
+    figure(skin)
 
     # ── Legs ──
     for side, leg, shin in ((-1, "leg_l", "shin_l"), (1, "leg_r", "shin_r")):
         def calf(joint, z, wide, deep, color, y=0.0):
             return joint, oval((side * 0.085, y, z), wide, deep, 5, math.pi / 2), color
 
-        skin.tube([calf(leg, 0.52, 0.058, 0.062, LINEN_DARK), calf(shin, 0.38, 0.049, 0.055, LINEN, -0.01), calf(shin, 0.16, 0.038, 0.042, LINEN, -0.01),
+        skin.tube([calf(leg, 0.52, 0.063, 0.067, LINEN_DARK), calf(shin, 0.38, 0.054, 0.060, LINEN, -0.01), calf(shin, 0.16, 0.038, 0.042, LINEN, -0.01),
                    calf(shin, 0.10, 0.038, 0.045, LEATHER, -0.005)])
         # Shoes.
         x = side * 0.085
@@ -120,13 +120,13 @@ def body() -> Skin:
     head(skin)
     # A little larger than life.
     for i in range(before, len(skin.points)):
-        skin.points[i] = (skin.points[i] - [0, 0, 1.50]) * [1.08, 1.09, 1.10] + [0, 0.002, 1.480]
+        skin.points[i] = (skin.points[i] - [0, 0, 1.50]) * [1.14, 1.11, 1.10] + [0, 0.003, 1.480]
 
     # ── The cape, over the shoulders and down to the waist ──
     skin.part()
     rows = []
-    for z, wide, y, joint, color in ((1.445, 0.092, -0.066, "chest", TRIM), (1.405, 0.176, -0.088, "chest", LINEN), (1.20, 0.200, -0.150, "cape", LINEN_DARK),
-                                     (0.99, 0.222, -0.180, "cape", LINEN_DARK), (0.955, 0.225, -0.183, "cape", TRIM)):
+    for z, wide, y, joint, color in ((1.445, 0.102, -0.074, "chest", TRIM), (1.405, 0.198, -0.098, "chest", LINEN), (1.20, 0.226, -0.165, "cape", LINEN_DARK),
+                                     (0.99, 0.246, -0.200, "cape", LINEN_DARK), (0.955, 0.249, -0.203, "cape", TRIM)):
         bend = 0.055 if z > 1.3 else 0.05
         rows.append(([skin.point(joint, (wide * t, y + bend * t * t * (1.6 if z > 1.3 else 1.0), z - 0.03 * abs(t) * (z > 1.4))) for t in (-1, -0.45, 0.45, 1)], color))
     for (low, a), (high, b) in zip(rows[1:], rows):
@@ -147,17 +147,18 @@ def body() -> Skin:
     return skin
 
 
-def slim(skin: Skin) -> None:
-    """Draws in what has been made so far, at the waist most of all, and the arms around their own middle."""
+def figure(skin: Skin) -> None:
+    """Shapes what has been made so far: a waist, though not a narrow one, and soft arms."""
+    heights = [0.33, 0.62, 0.87, 1.04, 1.12, 1.21, 1.29, 1.37, 1.43, 1.47]
     for i, (p, owner) in enumerate(zip(skin.points, skin.owners)):
         name = skin.names[owner]
         if name.startswith(("arm", "fore")):
             side = -1 if name.endswith("l") else 1
             middle = np.interp(p[2], [0.80, 0.915, 1.07, 1.175, 1.28, 1.385, 1.425], [0.244, 0.247, 0.241, 0.234, 0.226, 0.208, 0.168])
-            skin.points[i] = np.array([side * (middle - 0.042 + (side * p[0] - middle) * 0.76), p[1] * 0.80, p[2]])
+            skin.points[i] = np.array([side * (middle - 0.014 + (side * p[0] - middle) * 0.98), p[1] * 0.99, p[2]])
         else:
-            wide = np.interp(p[2], [0.33, 0.62, 0.87, 1.04, 1.12, 1.21, 1.29, 1.37, 1.43, 1.47], [0.86, 0.82, 0.80, 0.72, 0.72, 0.76, 0.79, 0.80, 0.80, 0.86])
-            deep = np.interp(p[2], [0.33, 0.62, 0.87, 1.04, 1.12, 1.21, 1.29, 1.37, 1.43, 1.47], [0.86, 0.84, 0.82, 0.76, 0.76, 0.80, 0.84, 0.88, 0.92, 0.92])
+            wide = np.interp(p[2], heights, [0.95, 0.95, 0.965, 0.935, 0.93, 0.94, 0.94, 0.925, 0.91, 0.94])
+            deep = np.interp(p[2], heights, [0.95, 0.95, 0.98, 0.96, 0.96, 0.98, 0.97, 0.97, 0.95, 0.96])
             skin.points[i] = p * [wide, deep, 1]
 
 
@@ -173,7 +174,7 @@ def head(skin: Skin) -> None:
     # Column i is at turn + 36 degrees each: the second one (i = 1) looks ahead.
     cheeks = [BLUSH if i in (0, 2) else face for i in range(columns)]
     cheeks = [mix(c, face, 0.35) for c in cheeks]
-    skin.tube([level(1.548, 0.040, 0.050, 0.030, SKIN * 0.88), level(1.572, 0.070, 0.082, 0.014, SKIN * 0.95), level(1.618, 0.092, 0.098, 0.004, cheeks),
+    skin.tube([level(1.548, 0.040, 0.050, 0.030, SKIN * 0.88), level(1.570, 0.076, 0.085, 0.013, SKIN * 0.95), level(1.618, 0.097, 0.100, 0.004, cheeks),
                        level(1.668, 0.098, 0.102, 0.0, face), level(1.715, 0.097, 0.101, 0.0, side), level(1.765, 0.085, 0.09, -0.004, side)], bottom=True,
                       # Under the hair there is nothing.
                       skip=lambda ring, i: 4 <= i <= 7 or (i in (3, 8) and ring >= 3))
@@ -261,7 +262,7 @@ def head(skin: Skin) -> None:
         return joint, oval((0, y, z), wide, deep, 6, 0), color
 
     skin.tube([lock(1.70, 0.098, 0.050, -0.072, "head", HAIR), lock(1.56, 0.108, 0.050, -0.092, "hair", HAIR), lock(1.38, 0.104, 0.045, -0.145, "hair", HAIR_LIGHT * 0.97),
-               lock(1.18, 0.076, 0.036, -0.196, "hair", HAIR), lock(1.05, 0.026, 0.018, -0.212, "hair", HAIR_DARK)], top=True, painted=2)
+               lock(1.18, 0.076, 0.036, -0.208, "hair", HAIR), lock(1.05, 0.026, 0.018, -0.226, "hair", HAIR_DARK)], top=True, painted=2)
     # And a strand on either side of the face.
     for s in (-1, 1):
         skin.part()
@@ -318,4 +319,88 @@ def motions() -> list[tuple]:
 
     out.append(("Walk", True, stride(24, 40, 20, 4, 0.0, 7, 4, 18, 6)))
     out.append(("Run", True, stride(42, 82, 42, 13, 0.035, 11, 2, 62, 24)))
+
+    # ── Fighting. The stick points along the arm at about -80. ──
+    stand = {"leg_l": (22, 0, 4), "shin_l": (-26, 0, 0), "leg_r": (-14, 0, -4), "shin_r": (-20, 0, 0), "arm_l": (14, 0, 22), "fore_l": (48, 0, 0)}
+
+    def fight(**turns):
+        return {**rest, **stand, **turns}
+
+    low = (0, 0.05, -0.055)
+    # From the right to the left, back again, and from above.
+    out.append(("Strike1", False, [
+        (4, low, fight(hips=(-4, 16, 0), chest=(-4, 38, 0), head=(0, -34, 0), arm_r=(72, 72, 0), fore_r=(38, 0, 0), stick=(-60, 0, 0))),
+        (3, low, fight(hips=(-8, 0, 0), chest=(-10, 0, 0), head=(6, 0, 0), arm_r=(80, 14, 0), fore_r=(12, 0, 0), stick=(-88, 0, 0), hair=(-10, 0, 6))),
+        (7, low, fight(hips=(-8, -16, 0), chest=(-8, -40, 0), head=(4, 34, 0), arm_r=(76, -46, 0), fore_r=(26, 0, 0), stick=(-88, 0, 0), hair=(-6, 0, 10))),
+        (0, low, fight(hips=(-6, -12, 0), chest=(-6, -30, 0), head=(2, 26, 0), arm_r=(66, -36, 0), fore_r=(36, 0, 0), stick=(-78, 0, 0)))]))
+    out.append(("Strike2", False, [
+        (3, low, fight(hips=(-6, -18, 0), chest=(-6, -42, 0), head=(2, 36, 0), arm_r=(84, -58, 0), fore_r=(46, 0, 0), stick=(-70, 0, 0))),
+        (3, low, fight(hips=(-8, 0, 0), chest=(-10, 0, 0), head=(6, 0, 0), arm_r=(82, 6, 0), fore_r=(14, 0, 0), stick=(-90, 0, 0), hair=(-10, 0, -6))),
+        (7, low, fight(hips=(-6, 16, 0), chest=(-6, 38, 0), head=(2, -32, 0), arm_r=(78, 58, 0), fore_r=(16, 0, 0), stick=(-90, 0, 0), hair=(-6, 0, -10))),
+        (0, low, fight(hips=(-4, 12, 0), chest=(-4, 28, 0), head=(0, -24, 0), arm_r=(64, 44, 0), fore_r=(30, 0, 0), stick=(-76, 0, 0)))]))
+    out.append(("Strike3", False, [
+        (5, (0, 0, 0.0), fight(hips=(6, 0, 0), chest=(16, 10, 0), head=(-6, -6, 0), arm_r=(168, 0, 0), fore_r=(38, 0, 0), stick=(-40, 0, 0), arm_l=(120, 0, 10), fore_l=(60, 0, 0),
+                                 hair=(14, 0, 0))),
+        (3, (0, 0.08, -0.03), fight(hips=(-10, 0, 0), chest=(-10, 0, 0), head=(8, 0, 0), arm_r=(104, 0, 0), fore_r=(16, 0, 0), stick=(-82, 0, 0), arm_l=(80, 0, 10))),
+        (10, (0, 0.10, -0.11), fight(hips=(-20, 0, 0), chest=(-24, 0, 0), head=(26, 0, 0), arm_r=(48, 0, 0), fore_r=(12, 0, 0), stick=(-84, 0, 0), leg_l=(44, 0, 4), shin_l=(-44, 0, 0),
+                                   leg_r=(-6, 0, -4), shin_r=(-34, 0, 0), hair=(-26, 0, 0), cape=(-20, 0, 0))),
+        (0, (0, 0.06, -0.06), fight(hips=(-10, 0, 0), chest=(-14, 0, 0), head=(16, 0, 0), arm_r=(40, 0, 0), fore_r=(24, 0, 0), stick=(-70, 0, 0)))]))
+
+    # A roll ahead, in steps that are less than half a turn.
+    ball = {"leg_l": (112, 0, 4), "shin_l": (-124, 0, 0), "leg_r": (106, 0, -4), "shin_r": (-120, 0, 0), "chest": (-46, 0, 0), "head": (-40, 0, 0), "arm_l": (70, 0, 12),
+            "fore_l": (80, 0, 0), "arm_r": (60, 0, -14), "fore_r": (70, 0, 0), "stick": (-30, 0, 0), "hair": (-20, 0, 0), "cape": (6, 0, 0)}
+    out.append(("Roll", False, [
+        (3, (0, 0, -0.12), pose(chest=(-26, 0, 0), leg_l=(48, 0, 2), shin_l=(-60, 0, 0), leg_r=(6, 0, -2), shin_r=(-46, 0, 0), arm_l=(80, 0, 6), arm_r=(80, 0, -6))),
+        (4, (0, 0, -0.50), {**ball, "hips": (-100, 0, 0)}), (4, (0, 0, -0.56), {**ball, "hips": (-200, 0, 0)}), (4, (0, 0, -0.52), {**ball, "hips": (-300, 0, 0)}),
+        (3, (0, 0, -0.30), {**ball, "hips": (-350, 0, 0), "chest": (-34, 0, 0), "head": (24, 0, 0)}),
+        (0, (0, 0, -0.03), pose(chest=(-10, 0, 0), leg_l=(16, 0, 2), shin_l=(-24, 0, 0), leg_r=(-8, 0, -2), shin_r=(-16, 0, 0)))]))
+
+    out.append(("Hurt", False, [
+        (4, (0, -0.03, -0.03), pose(hips=(8, 0, 0), chest=(16, -18, 0), head=(14, 10, 0), arm_l=(34, 0, 40), arm_r=(30, 0, -44), fore_l=(60, 0, 0), fore_r=(60, 0, 0),
+                                   leg_l=(-16, 0, 4), shin_l=(-18, 0, 0), leg_r=(20, 0, -4), shin_r=(-26, 0, 0), hair=(14, 0, 0))),
+        (8, (0, -0.02, -0.05), pose(hips=(-6, 0, 0), chest=(-18, 0, 0), head=(-8, 0, 0), arm_l=(30, 0, 20), arm_r=(30, 0, -20), leg_l=(20, 0, 4), shin_l=(-30, 0, 0), shin_r=(-24, 0, 0))),
+        (0, (0, 0, 0), pose())]))
+
+    lying = {"hips": (-88, 0, 0), "chest": (4, 0, 0), "head": (24, 40, 0), "arm_l": (150, 0, 20), "fore_l": (40, 0, 0), "arm_r": (20, 0, -46), "fore_r": (30, 0, 0), "stick": (-60, 0, 0),
+             "leg_l": (6, 0, 6), "shin_l": (-14, 0, 0), "leg_r": (0, 0, -8), "shin_r": (-4, 0, 0), "hair": (6, 0, 0), "cape": (2, 0, 0)}
+    kneeling = {"hips": (-14, 0, 0), "chest": (-20, 0, 0), "head": (4, 0, 0), "leg_l": (92, 0, 4), "shin_l": (-88, 0, 0), "leg_r": (4, 0, -4), "shin_r": (-96, 0, 0), "arm_l": (40, 0, 8),
+                "fore_l": (40, 0, 0), "arm_r": (36, 0, -8), "fore_r": (30, 0, 0), "stick": (-50, 0, 0), "hair": (-10, 0, 0), "cape": (2, 0, 0)}
+    out.append(("Fall", False, [
+        (8, (0, 0, -0.02), pose(chest=(14, 0, 0), head=(16, 0, 0), arm_l=(30, 0, 30), arm_r=(30, 0, -30))), (10, (0, 0.04, -0.42), kneeling), (0, (0, 0.10, -0.80), lying)]))
+    out.append(("Lie", True, [(40, (0, 0, -0.80), lying), (40, (0, 0, -0.795), {**lying, "chest": (6, 0, 0)})]))
+    out.append(("Rise", False, [
+        (22, (0, 0, -0.80), lying), (20, (0, 0, -0.70), {**lying, "hips": (-70, 0, 0), "chest": (20, 0, 0), "head": (30, 10, 0), "arm_l": (74, 0, 14), "arm_r": (74, 0, -14), "fore_l": (10, 0, 0)}),
+        (18, (0, 0, -0.42), kneeling), (0, (0, 0, 0), pose())]))
+    out.append(("Take", False, [
+        (9, (0, 0, 0), pose()), (8, (0, 0.03, -0.40), {**kneeling, "chest": (-34, 0, 0), "arm_l": (70, 0, 2), "fore_l": (10, 0, 0)}), (10, (0, 0.03, -0.38), {**kneeling, "chest": (-28, 0, 0), "arm_l": (76, 0, 2)}),
+        (0, (0, 0, 0), pose())]))
+    out.append(("Rest", True, [(45, (0, 0.03, -0.42), kneeling), (45, (0, 0.03, -0.425), {**kneeling, "chest": (-23, 0, 0), "head": (-4, 0, 0)})]))
+    out.append(("Cast", False, [
+        (7, (0, 0, -0.05), fight(chest=(-14, 0, 0), arm_r=(50, 0, 0), fore_r=(60, 0, 0), stick=(-20, 0, 0), head=(-8, 0, 0))),
+        (14, (0, 0, 0.0), fight(hips=(2, 0, 0), chest=(12, 0, 0), head=(14, 0, 0), arm_r=(166, 0, -6), fore_r=(8, 0, 0), stick=(-86, 0, 0), arm_l=(20, 0, 40), fore_l=(24, 0, 0), hair=(10, 0, 0), cape=(-14, 0, 0))),
+        (0, (0, 0, 0), pose())]))
+    out.append(("Guard", True, [
+        (18, (0, 0, -0.05), fight(chest=(-8, 12, 0), head=(4, -10, 0), arm_r=(40, 0, -8), fore_r=(54, 0, 0), stick=(-50, 0, 0))),
+        (18, (0, 0, -0.065), fight(chest=(-10, 12, 0), head=(6, -10, 0), arm_r=(42, 0, -8), fore_r=(56, 0, 0), stick=(-50, 0, 0)))]))
+    return out
+
+
+def scene_motions() -> list[tuple]:
+    """Those that are only needed in the scenes with the jaguar."""
+    hang = {"arm_l": (0, 0, 6), "arm_r": (4, 0, -7), "fore_l": (14, 0, 0), "fore_r": (26, 0, 0), "stick": (-14, 0, 0), "cape": (4, 0, 0)}
+    wide = {"leg_l": (24, 0, 5), "shin_l": (-30, 0, 0), "leg_r": (-18, 0, -5), "shin_r": (-22, 0, 0)}
+    out = []
+    # Startled: she steps back, an arm before her face.
+    out.append(("Startle", False, [
+        (4, (0, -0.02, 0.0), {**hang, "chest": (14, 0, 0), "head": (12, 0, 0), "arm_l": (70, 0, 20), "fore_l": (80, 0, 0), "arm_r": (30, 0, -24), "fore_r": (50, 0, 0), "hair": (10, 0, 0)}),
+        (9, (0, -0.12, -0.05), {**hang, **wide, "chest": (12, 10, 0), "head": (8, -6, 0), "arm_l": (84, -20, 14), "fore_l": (88, 0, 0), "arm_r": (24, 0, -22), "fore_r": (44, 0, 0), "hair": (6, 0, 0)}),
+        (0, (0, -0.10, -0.045), {**hang, **wide, "chest": (8, 10, 0), "head": (4, -6, 0), "arm_l": (76, -16, 12), "fore_l": (84, 0, 0), "arm_r": (24, 0, -20), "fore_r": (44, 0, 0)})]))
+    # Then she takes the stick in both hands, and stands her ground.
+    ready = {**hang, **wide, "chest": (-8, 14, 0), "head": (4, -12, 0), "arm_r": (44, 0, -4), "fore_r": (62, 0, 0), "stick": (-46, 0, 0), "arm_l": (50, 30, 0), "fore_l": (58, 0, 0)}
+    out.append(("Dare", False, [(9, (0, -0.06, -0.03), {**hang, **wide, "arm_l": (40, 0, 10), "fore_l": (60, 0, 0)}), (10, (0, 0, -0.07), {**ready, "arm_r": (70, 0, -10)}), (0, (0, 0.02, -0.06), ready)]))
+    out.append(("Ready", True, [(16, (0, 0.02, -0.06), ready), (16, (0, 0.02, -0.072), {**ready, "chest": (-10, 14, 0), "arm_r": (46, 0, -4)})]))
+    # When it is over: the stick goes down, she breathes, and then she holds out a hand.
+    out.append(("Lower", False, [(14, (0, 0.02, -0.06), ready), (18, (0, 0, -0.01), {**hang, "chest": (-6, 0, 0), "head": (-10, 0, 0)}), (0, (0, 0, 0), hang)]))
+    reach = {**hang, "chest": (-14, 0, 0), "head": (6, 0, 0), "arm_l": (72, 6, 2), "fore_l": (14, 0, 0), "leg_l": (30, 0, 3), "shin_l": (-40, 0, 0), "leg_r": (-6, 0, -3), "shin_r": (-34, 0, 0)}
+    out.append(("Reach", False, [(16, (0, 0, 0), hang), (18, (0, 0.05, -0.13), reach), (0, (0, 0.05, -0.135), {**reach, "chest": (-15, 0, 0)})]))
     return out

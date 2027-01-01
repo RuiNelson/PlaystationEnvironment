@@ -4,6 +4,13 @@
 
 #include "clib/memory.h"
 
+#ifdef LOST_ISLAND_PROFILE
+/// Where the program was, 5,700 times a second: a count for every 32 bytes of it. See tools/profiler.py.
+namespace {
+u32 profile[4096];
+}
+#endif
+
 extern "C" {
 extern u8  __bss_end[];
 extern u32 exceptionJump[4];
@@ -19,6 +26,10 @@ u32 handleException(u32 cause, u32 from) {
         }
     }
     const u32 pending = hw::read32(hw::kIStat) & hw::read32(hw::kIMask);
+#ifdef LOST_ISLAND_PROFILE
+    if ((pending & 1u << hw::kTimer0) != 0)
+        ++profile[(from & 0x1FFFFF) - 0x10000 < 0x20000 ? ((from & 0x1FFFFF) - 0x10000) >> 5 : 4095];
+#endif
     hw::write32(hw::kIStat, ~pending);
     for (unsigned source = 0; source < 11; ++source)
         if ((pending >> source & 1) != 0)
@@ -61,5 +72,10 @@ void startMachine() {
     asm volatile("mtc0 $0, $12\n\tnop\n\tnop");
     // Coprocessors 0 and 2, and interrupts
     asm volatile("mtc0 %0, $12\n\tnop\n\tnop" :: "r"(0x50000401));
+#ifdef LOST_ISLAND_PROFILE
+    hw::write16(hw::kTimerBase + 8, 5903);
+    hw::write16(hw::kTimerBase + 4, 0x0058);
+    hw::write32(0x801FFF9C, reinterpret_cast<u32>(profile) & 0x1FFFFF);
+#endif
     program::run();
 }

@@ -13,6 +13,8 @@ namespace {
 constexpr u32 kFontX = gpu::kFreeX, kFontY = 0, kColorX = gpu::kFreeX, kColorY = 32;
 constexpr u32 kPage = kFontX / 64, kClut = kColorY << 6 | kColorX / 16;
 
+constexpr s32 kLayers[] = {0, 2}; ///< of large letters: how far to the side
+
 u8 first[95], wide[95]; ///< of each letter: its leftmost column, and how many it has
 
 } // namespace
@@ -88,6 +90,38 @@ s32 width(const char *text) {
 
 void centred(s32 x, s32 y, const char *text, u32 color) { write(x - width(text) / 2, y, text, color); }
 
+void large(s32 x, s32 y, const char *text, s32 size, u32 color) {
+    x -= width(text) * size / 2;
+    // The shadow first: what comes last lies lowest.
+    for (const s32 off : kLayers) {
+        s32 at = x + off;
+        for (const char *one = text; *one != 0; ++one) {
+            const u32 letter = static_cast<u32>(*one) - 32;
+            if (letter >= 95)
+                continue;
+            for (s32 row = 0; row < 8; ++row) {
+                // Points beside each other make one box.
+                u32 points = kFont[letter][row] >> first[letter];
+                for (s32 column = 0; points != 0;) {
+                    while ((points & 1) == 0) {
+                        points >>= 1;
+                        ++column;
+                    }
+                    s32 run = 0;
+                    while ((points & 1) != 0) {
+                        points >>= 1;
+                        ++run;
+                    }
+                    if (!gpu::full(8))
+                        draw::box(at + column * size, y + off + row * size, run * size, size, off != 0 ? 0x302010 : color, false, draw::kText);
+                    column += run;
+                }
+            }
+            at += (wide[letter] + 1) * size;
+        }
+    }
+}
+
 void meters() {
     static u32     late, lateBefore, ticks;
     const hw::Load load = gpu::load(draw::work);
@@ -98,10 +132,10 @@ void meters() {
     char line[64];
     const auto percent = [](u32 lines) { return static_cast<s32>(lines * 100 / (2 * hw::kLinesPerField)); };
     ec_format(line, sizeof line, "cpu %3d%%  gpu %3d%%  late %d", percent(load.cpu), percent(load.gpu), static_cast<s32>(late));
-    write(8, 8, line, load.cpu > 2 * hw::kLinesPerField || load.gpu > 2 * hw::kLinesPerField ? 0x4050A0 : kWhite);
+    write(8, 44, line, load.cpu > 2 * hw::kLinesPerField || load.gpu > 2 * hw::kLinesPerField ? 0x4050A0 : kWhite);
     ec_format(line, sizeof line, "%d points  %d faces  %d cut  %d KB left", static_cast<s32>(draw::work.points), static_cast<s32>(draw::work.faces),
               static_cast<s32>(draw::work.careful), static_cast<s32>(hw::unallocated() / 1024));
-    write(8, 19, line, kDim);
+    write(8, 55, line, kDim);
 }
 
 } // namespace text

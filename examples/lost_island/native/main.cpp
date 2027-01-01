@@ -1,9 +1,12 @@
 // The game on a PC, inside PlaystationEnvironment.
 //
 //   lost_island [--disc FILE.cue] [--card FILE.mcr] [--vsync 0-3] [--filter nearest|bilinear|hybrid|metalfx]
-//               [--fullscreen] [--turbo N] [--port N] [--set N=VALUE]... [--frames N] [--picture FILE.png]
+//               [--fullscreen] [--turbo N] [--port N] [--set N=VALUE]... [--frames N] [--steps N]
+//               [--picture FILE.png] [--expect-end] [--trace]
 //
-// --frames ends it after so many fields, 60 a second, and --picture then saves what is on the screen.
+// --frames ends it after so many fields, 60 a second, and --steps after so many steps of the game, 30 a
+// second. --picture then saves what is on the screen.
+// --expect-end is for a game that plays itself (--set 11=1): it fails when that did not come to the end.
 // --set gives the game a number to look at something in particular; game/src/main.cpp lists them.
 
 #include "hw/gte.hpp"
@@ -37,7 +40,7 @@ constexpr u32                   kFrom = 0x42000, kSize = 0x200000 - kFrom - 0x40
 std::unique_ptr<u32[]>          room;
 ec_arena                        arena;
 alignas(4) std::array<u32, 256> scratch;
-std::array<s32, 16>             settings{};
+std::array<s32, hw::kSettings>  settings{};
 
 struct Leave {};
 
@@ -46,7 +49,9 @@ class LostIsland final : public PlaystationEnvironment {
     using PlaystationEnvironment::PlaystationEnvironment;
 
     std::uint64_t frames = 0;
+    std::uint32_t steps  = 0;
     std::string   picture;
+    bool          ended = false, trace = false;
 
     void letIn() {
         leaveIfWanted();
@@ -62,6 +67,7 @@ class LostIsland final : public PlaystationEnvironment {
     void run() override {
         hw::environment = this;
         gte::unit       = &gte();
+        hw::setSettings(settings.data());
         try {
             program::run();
         } catch (const Leave &) {
@@ -96,8 +102,21 @@ void flush(const void *p, u32 size) { environment->memory().writeFromBuffer(addr
 void refresh(void *p, u32 size) { environment->memory().copyToBuffer(address(p), {static_cast<u8 *>(p), size}); }
 void breathe() { island->letIn(); }
 void sleep() { island->waitForOne(); }
+void finished(u32 checksum, u32, u32) {
+    std::printf("the end after %llu fields, checksum %08x\n", static_cast<unsigned long long>(environment->gameUptimeFrames()), checksum);
+    island->ended = true;
+    throw Leave{};
+}
+void note(s32 a, s32 b, s32 c, s32 d, s32 e, s32 f) {
+    if (island->trace)
+        std::printf("%d %d %d %d %x %d\n", a, b, c, d, static_cast<u32>(e), f);
+}
+void leave(const void *) {}
+void stepped(u32 step) {
+    if (island->steps != 0 && step >= island->steps)
+        throw Leave{};
+}
 u32 *scratchpad() { return scratch.data(); }
-s32  setting(u32 which) { return which < settings.size() ? settings[which] : 0; }
 
 void *allocate(u32 size) {
     void *const at = ec_arena_take(&arena, size);
@@ -119,15 +138,20 @@ int main(int argc, char **argv) {
     std::string            disc = (here / "lost-island-disc" / "lost_island.cue").string(), card = (here / "lost_island.mcr").string(), picture;
     int                    sync       = 0;
     Display::ScalingFilter filter     = Display::Hybrid;
-    bool                   fullscreen = false;
+    bool                   fullscreen = false, expectEnd = false, trace = false;
     int                    turbo      = 1;
     std::uint64_t          frames     = 0;
+    std::uint32_t          steps      = 0;
     int                    port       = -1;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
         const char *const      value  = i + 1 < argc ? argv[i + 1] : "";
         if (option == "--fullscreen") {
             fullscreen = true;
+            continue;
+        }
+        if (option == "--expect-end" || option == "--trace") {
+            (option == "--trace" ? trace : expectEnd) = true;
             continue;
         }
         ++i;
@@ -143,6 +167,8 @@ int main(int argc, char **argv) {
             port = std::atoi(value);
         else if (option == "--frames")
             frames = std::strtoull(value, nullptr, 10);
+        else if (option == "--steps")
+            steps = static_cast<std::uint32_t>(std::atoi(value));
         else if (option == "--picture")
             picture = value;
         else if (option == "--set") {
@@ -162,7 +188,9 @@ int main(int argc, char **argv) {
     LostIsland game(static_cast<Display::Synchronization>(sync));
     island       = &game;
     game.frames  = frames;
+    game.steps   = steps;
     game.picture = picture;
+    game.trace   = trace;
     game.setTurboMultiplier(static_cast<std::uint32_t>(turbo));
     if (!game.loadDisc(disc)) {
         std::fprintf(stderr, "no disc at %s\n", disc.c_str());
@@ -175,5 +203,5 @@ int main(int argc, char **argv) {
         game.setRemotePort(static_cast<std::uint16_t>(port));
     game.display().setScalingFilter(filter);
     game.boot();
-    return 0;
+    return expectEnd && !game.ended ? 1 : 0;
 }

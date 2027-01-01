@@ -83,33 +83,82 @@ def model(mesh: Mesh, palette: Palette, solid: float = 0, top: float = 3, sway: 
     return out + b"\0" * (-len(out) % 4)
 
 
-def island(palette: Palette, heights, colors, kinds, things: list[tuple], models: list[bytes]) -> bytes:
-    """things: (x, y, z, model, heading in 16ths, size 0 to 3, solid)"""
-    cells, chunks = 128, 16
-    ground = b"".join(struct.pack("<hBB", max(-32768, min(32767, round(-heights[j, i] * 256))), int(colors[j, i]), int(kinds[j, i]))
-                      for j in range(cells + 1) for i in range(cells + 1))
-    sorted_things: list[bytes] = []
+SECTOR = 2048  #: bytes of the disc
+
+
+def whole_sectors(data: bytes) -> bytes:
+    return data + b"\0" * (-len(data) % SECTOR)
+
+
+def packs(contents: list[list[bytes]]) -> bytes:
+    """Things that are loaded together, see engine/include/engine/packs.hpp: a list of the packs, and then each
+    from a sector of its own on."""
+    head, body = struct.pack("<I", len(contents)), b""
+    for items in contents:
+        at = 4 + 4 * len(items)
+        table, data = struct.pack("<I", len(items)), b""
+        for item in items:
+            table += struct.pack("<I", at + len(data))
+            data += item + b"\0" * (-len(item) % 4)
+        one = whole_sectors(table + data)
+        head += struct.pack("<HH", 1 + len(body) // SECTOR, len(one) // SECTOR)
+        body += one
+    return whole_sectors(head) + body
+
+
+def island(palette: Palette, heights, colors, kinds, things: list[tuple], models: list[bytes], homes: list[tuple[int, int] | None]) -> tuple:
+    """What is always there, and the regions, which come from the disc one by one.
+
+    things: (x, y, z, model, heading in 16ths, size 0 to 3, solid); homes: the pack of each model and its number
+    there, or None for those that are always there."""
+    regions, chunks = 8, 16  # 64 m and 32 m wide
+
+    def ground(j: int, i: int) -> bytes:
+        return struct.pack("<hBB", max(-32768, min(32767, round(-heights[j, i] * 256))), int(colors[j, i]), int(kinds[j, i]))
+
     order: list[int] = []
-    table = b""
+    table, body, sizes = b"", b"", []
+    for rz in range(regions):
+        for rx in range(regions):
+            first, own, parts, wanted = len(order), b"", b"", 0
+            for cz in (rz * 2, rz * 2 + 1):
+                for cx in (rx * 2, rx * 2 + 1):
+                    mine = [n for n, t in enumerate(things) if int((t[0] + 256) // 32) == cx and int((t[1] + 256) // 32) == cz]
+                    mine.sort(key=lambda n: not things[n][6])
+                    parts += struct.pack("<HHHH", len(own) // 8, sum(bool(things[n][6]) for n in mine), len(mine), 0)
+                    for n in mine:
+                        x, y, z, kind, heading, size, _ = things[n]
+                        order.append(n)
+                        own += struct.pack("<HHhBB", min(round((x + 256 - rx * 64) * 512), 32767), min(round((y + 256 - rz * 64) * 512), 32767), round(-z * 256), kind,
+                                           heading % 16 | size << 6)
+                        if homes[kind]:
+                            wanted |= 1 << homes[kind][0]
+            corners = b"".join(ground(rz * 16 + j, rx * 16 + i) for j in range(17) for i in range(17))
+            one = whole_sectors(struct.pack("<II", first, len(own) // 8) + parts + corners + own)
+            table += struct.pack("<HBB", len(body) // SECTOR, len(one) // SECTOR, wanted)
+            sizes.append(len(one) // SECTOR)
+            body += one
+    bounds = b""
     for cz in range(chunks):
         for cx in range(chunks):
-            mine = [n for n, t in enumerate(things) if int((t[0] + 256) // 32) == cx and int((t[1] + 256) // 32) == cz]
-            mine.sort(key=lambda n: not things[n][6])
             part = heights[cz * 8:cz * 8 + 9, cx * 8:cx * 8 + 9]
-            table += struct.pack("<HHHhhH", len(sorted_things), sum(bool(things[n][6]) for n in mine), len(mine),
-                                 round(-part.min() * 256), round(-part.max() * 256), 0)
-            for n in mine:
-                x, y, z, kind, heading, size, _ = things[n]
-                order.append(n)
-                sorted_things.append(struct.pack("<HHhBB", round((x + 256) * 128), round((y + 256) * 128), round(-z * 256), kind, heading % 16 | size << 6))
-    parts = [palette.pack(), ground, table, b"".join(sorted_things)]
+            bounds += struct.pack("<hh", round(-part.min() * 256), round(-part.max() * 256))
+    far = b"".join(ground(j * 8, i * 8) for j in range(17) for i in range(17))
+    # How far each model is drawn, and up to where in all its detail: with a simpler one after it, that one says how far.
+    kinds_, always = b"", [n for n in range(len(models)) if homes[n] is None]
+    for n, one in enumerate(models):
+        fine, = struct.unpack_from("<H", one, 8)
+        gone, = struct.unpack_from("<H", models[n + 1] if fine else one, 10)
+        pack, number = homes[n] or (255, always.index(n))
+        kinds_ += struct.pack("<hhBBH", gone or 0x7FFF, fine or 0x7FFF, pack, number, 0)
+    parts = [palette.pack(), far, bounds, table, kinds_]
     at, offsets = 32, []
     for part in parts:
         offsets.append(at)
         at += len(part)
-    where, table = at + 4 * len(models), b""
-    for one in models:
-        table += struct.pack("<I", where)
-        where += len(one)
-    head = struct.pack("<8I", *offsets, at, len(things), len(models), 0)
-    return head + b"".join(parts) + table + b"".join(models), order
+    where, list_ = at + 4 * len(always), b""
+    for n in always:
+        list_ += struct.pack("<I", where)
+        where += len(models[n])
+    head = struct.pack("<8I", *offsets, at, len(things), len(models))
+    return head + b"".join(parts) + list_ + b"".join(models[n] for n in always), body, order, max(sizes)

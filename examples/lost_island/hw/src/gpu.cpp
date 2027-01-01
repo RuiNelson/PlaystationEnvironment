@@ -21,7 +21,7 @@ struct State {
     volatile u32 shown, late;
     bool         on;
 
-    u32          began; ///< lines
+    u32          began, waited; ///< lines: when the CPU's work on this picture began, and what of it was waiting
     volatile u32 gpuBegan, gpuTook;
     u32          cpuTook;
 } state;
@@ -66,9 +66,10 @@ void start(u32 slots, u32 words) {
 List &open(u32 color) {
     state.which ^= 1;
     const s32 which = static_cast<s32>(state.which);
+    const u32 before = hw::lines();
     while (state.ready == which || state.drawing == which)
         hw::sleep();
-    state.began  = hw::lines();
+    state.waited = (hw::lines() - before) & 0xFFFF;
     list         = &state.lists[which];
     list->at     = state.words[which];
     list->end    = state.words[which] + state.size;
@@ -100,12 +101,15 @@ void submit() {
     list->at += 2;
     hw::flush(state.words[state.which], static_cast<u32>(list->at - state.words[state.which]) * 4);
     hw::flush(list->table, (state.slots + 2) * 4);
-    state.cpuTook = (hw::lines() - state.began) & 0xFFFF;
+    state.cpuTook = ((hw::lines() - state.began) & 0xFFFF) - state.waited;
     while (state.ready != kNone)
         hw::sleep();
-    const hw::Quiet quiet;
-    state.ready = static_cast<s32>(state.which);
-    drawNext();
+    {
+        const hw::Quiet quiet;
+        state.ready = static_cast<s32>(state.which);
+        drawNext();
+    }
+    state.began = hw::lines(); // whatever comes now is for the next one
 }
 
 u32 *nest(u32 slots, u32 slot) {

@@ -4,7 +4,7 @@ namespace disc {
 
 namespace {
 
-constexpr u32 kSectorWords = 512;
+constexpr u32 kSectorWords = kSector / 4;
 constexpr u32 kFiles       = 0xA0; ///< mode: twice the speed, sectors with their headers
 
 enum Name : u8 { kSetLocation = 0x02, kRead = 0x06, kPause = 0x09, kInit = 0x0A, kMode = 0x0E };
@@ -20,8 +20,13 @@ struct State {
     volatile u32  completions;     ///< second answers
     volatile bool failed;
 
-    u8          *to;               ///< of the file being read
-    volatile u32 sectorsLeft;
+    Part         parts[kParts];    ///< that are being read
+    volatile u32 part;             ///< the one that arrives now
+    u32          count;
+    u8          *to;
+    u32          partLeft;         ///< sectors of this part
+    volatile u32 sectorsLeft;      ///< of all parts
+    volatile bool pausing;         ///< all is there, and the drive is about to stop
     u32          expected;         ///< the next one of it
     u32          strangers;        ///< others that came instead, since the drive was sent back
 
@@ -99,45 +104,64 @@ void onSector() {
     state.strangers = 0;
     ++state.expected;
     take(state.to, kSectorWords);
-    state.to += kSectorWords * 4;
+    state.to += kSector;
+    if (--state.partLeft == 0) {
+        state.part = state.part + 1;
+        if (state.part < state.count) {
+            state.to       = static_cast<u8 *>(state.parts[state.part].to);
+            state.partLeft = state.parts[state.part].sectors;
+        }
+    }
     state.sectorsLeft = state.sectorsLeft - 1;
-    if (state.sectorsLeft == 0)
+    if (state.sectorsLeft == 0) {
+        state.pausing = true;
         put(kPause);
+    }
 }
 
 void read(u32 sector, u32 count, void *to) {
     settle();
-    state.to          = static_cast<u8 *>(to);
-    state.expected    = sector;
-    state.strangers   = 0;
-    state.sectorsLeft = count;
-    putLocation(sector);
-    put(kRead);
-    const u32 before = state.completions;
-    while (state.sectorsLeft != 0)
+    const Part part = {to, count};
+    begin(sector, &part, 1);
+    while (busy())
         hw::breathe();
-    while (state.completions == before)
-        hw::breathe();
-    settle();
 }
 
 u32 word(const u8 *at) { return at[0] | at[1] << 8 | at[2] << 16 | static_cast<u32>(at[3]) << 24; }
 
-bool find(const char *name, u32 &sector, u32 &size) {
+} // namespace
+
+bool find(const char *name, File &file) {
     for (const u8 *at = state.directory; at[0] != 0; at += at[0]) {
         u32 i = 0;
         while (name[i] != 0 && i < at[32] && at[33 + i] == static_cast<u8>(name[i]))
             ++i;
         if (name[i] == 0 && at[33 + i] == ';') {
-            sector = word(at + 2);
-            size   = word(at + 10);
+            file = {word(at + 2), word(at + 10)};
             return true;
         }
     }
     return false;
 }
 
-} // namespace
+void begin(u32 sector, const Part *parts, u32 count) {
+    const hw::Quiet quiet;
+    u32             all = 0;
+    for (u32 i = 0; i < count; ++i) {
+        state.parts[i] = parts[i];
+        all += parts[i].sectors;
+    }
+    state.part        = 0;
+    state.count       = count;
+    state.to          = static_cast<u8 *>(parts[0].to);
+    state.partLeft    = parts[0].sectors;
+    state.expected    = sector;
+    state.strangers   = 0;
+    state.sectorsLeft = all;
+    goBack();
+}
+u32  arrived() { return state.part; }
+bool busy() { return state.sectorsLeft != 0 || state.pausing || state.waiting || state.first != state.last; }
 
 void start() {
     state           = {};
@@ -164,14 +188,22 @@ void onInterrupt() {
     hw::write8(hw::kDrive, 0);
     switch (kind) {
         case 1: onSector(); break;
-        case 5: state.failed = true; [[fallthrough]];
+        case 5: // a command did not work, or a sector could not be read: once more
+            state.failed  = true;
+            state.pausing = false;
+            if (state.sectorsLeft != 0 && state.last - state.first < 8)
+                goBack();
+            [[fallthrough]];
         case 3:
             if (state.waiting) {
                 state.waiting = false;
                 state.first   = state.first + 1;
             }
             break;
-        case 2: state.completions = state.completions + 1; break;
+        case 2:
+            state.completions = state.completions + 1;
+            state.pausing     = false;
+            break;
         case 4: // the end of the disc: once more
             if (state.sectorsLeft != 0)
                 goBack();
@@ -182,14 +214,14 @@ void onInterrupt() {
 }
 
 void *load(const char *name, u32 *size) {
-    u32 sector = 0, bytes = 0;
-    if (!find(name, sector, bytes))
+    File file{};
+    if (!find(name, file))
         return nullptr;
-    const u32 sectors = (bytes + 2047) / 2048;
-    void     *to      = hw::allocate(sectors * 2048);
-    read(sector, sectors, to);
+    const u32 sectors = (file.size + kSector - 1) / kSector;
+    void     *to      = hw::allocate(sectors * kSector);
+    read(file.sector, sectors, to);
     if (size)
-        *size = bytes;
+        *size = file.size;
     return to;
 }
 

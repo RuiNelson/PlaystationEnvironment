@@ -36,11 +36,15 @@ A CTest test loads its disc, plays its film and looks at the ride.
 
 **Lost Island** (`examples/lost_island`) is a game that is being made with the library: a
 young woman alone on an island, at 320x240 and 30 pictures a second, native and as a PS1
-program. Its first part is to be the beach and the jungle, in eight stages. Done are the C
-library, the hardware layer without sound, the engine's drawing, ground, bodies and camera,
-and the look of the island and of Maria Beatriz, who can walk about. To come: 4. animals and
-fighting; 5. sound; 6. the whole part on the PC; 7. cutting it to the console's speed;
-8. balance and documentation. The owner judges the look first.
+program. Its GAME.md says what it is. The first part, from the wreck to the lookout, is there with
+its animals, magic, sounds, scenes and saved games. It plays itself as a test, and comes to the
+same state on the PC and on Beetle PSX, where no picture is late, in its own game or in a survey of
+the whole area. The owner has played it on the PC, and finds its sounds and difficulty right. All eight
+stages are done. Since then regions of the island, animals, some models and sounds come from the
+disc while the game goes on, without ever deciding what happens in it. The owner has played that on an
+emulator, and asked for a better jaguar: it is now larger, has a painted coat, 22 movements, a fight in
+three parts with music, and two scenes, and no other animal comes while it is there. The rest of the island, which
+its GAME.md has under "Later", is the owner's to decide.
 
 ### Where to resume
 

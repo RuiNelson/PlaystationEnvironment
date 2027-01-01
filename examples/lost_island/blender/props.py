@@ -131,6 +131,14 @@ def rock(size=(1.5, 1.3, 1.1), seed: int = 61, sides: int = 7) -> Mesh:
     return mesh.baked(strength=0.62)
 
 
+def boulder() -> Mesh:
+    """Taller than a person, for hiding behind; and for whoever runs into it."""
+    mesh, dice = Mesh(), np.random.default_rng(127)
+    mesh.add(blob((1.45, 1.3, 1.6), (STONE_DARK, STONE), dice, 0.16, 7, (-0.35, 0.25, 0.7), flat=True), (0, 0, 0.75))
+    mesh.add(blob((0.7, 0.6, 0.55), (STONE_DARK, mix(STONE, LEAF, 0.35)), dice, 0.2, 5, (-0.2, 0.4), flat=True), (1.15, 0.5, 0.15))
+    return mesh.baked(strength=0.62)
+
+
 def plank(mesh: Mesh, a, b, width: float, thick: float, color, flat=(0, 0, 1)) -> None:
     """A board from one place to another."""
     a, b = np.asarray(a, float), np.asarray(b, float)
@@ -297,6 +305,57 @@ def mushrooms() -> Mesh:
     return mesh
 
 
+def amber() -> Mesh:
+    """Resin that has become stone, with light in it."""
+    mesh, dice = Mesh(), np.random.default_rng(107)
+    mesh.add(blob((0.16, 0.14, 0.22), (rgb("c06010"), rgb("ffd060")), dice, 0.12, 5, (-0.3, 0.4)), (0, 0, 0.3))
+    return mesh.baked(strength=0.3)
+
+
+def ship_hull() -> Mesh:
+    """A carrack of 30 m, to the north: what is above the water, for the sea hides nothing."""
+    mesh = Mesh()
+    rows = []
+    for y, wide, keel, deck in ((-14, 2.6, 0, 7.2), (-9, 3.8, 0, 6.0), (-2, 4.3, 0, 4.0), (6, 3.9, 0, 4.0), (11, 2.4, 0, 5.6), (15, 0.3, 0.6, 6.4)):
+        rows.append([mesh.point(p) for p in ((-wide, y, deck), (-wide * 1.02, y, (deck + keel) / 2 + 0.6), (-wide * 0.75, y, keel), (wide * 0.75, y, keel), (wide * 1.02, y, (deck + keel) / 2 + 0.6), (wide, y, deck))])
+    shades = [WOOD, WOOD_DARK * 1.1, WOOD_DARK * 0.7, WOOD_DARK * 0.7, WOOD_DARK * 1.1, WOOD]
+    for a, b in zip(rows, rows[1:]):
+        for i in range(5):
+            mesh.face([a[i], a[i + 1], b[i + 1], b[i]][::-1], [shades[i], shades[i + 1], shades[i + 1], shades[i]][::-1])
+        mesh.face([a[0], a[5], b[5], b[0]], WOOD_PALE * 0.75)
+    # The stern is one surface, and its two lit windows are parts of it. If they lay on it, even a little before it,
+    # they would blink: the console sorts whole faces by their distance, and does not know which of two is in front.
+    heights, columns = [0, 4.2, 4.5, 5.5, 7.2], [-1.7, -0.7, 0.7, 1.7]
+    grid = []
+    for z in heights:
+        edge = np.interp(z, [0, 4.2, 7.2], [1.95, 2.652, 2.6])
+        grid.append([mesh.point(x, -14, z) for x in (-edge, *columns, edge)])
+    for k, (low, high) in enumerate(zip(grid, grid[1:])):
+        for i in range(5):
+            lit = k == 2 and i in (1, 3)
+            shade = [mix(WOOD_DARK, WOOD, z / 7.2) for z in (heights[k], heights[k], heights[k + 1], heights[k + 1])]
+            mesh.face([low[i], low[i + 1], high[i + 1], high[i]], rgb("ffc860") if lit else shade)
+    return mesh.baked(strength=0.4)
+
+
+def ship_sails() -> Mesh:
+    mesh = Mesh()
+    cloth, shade = rgb("e8dcc0"), rgb("b8a888")
+    for y, high, wide in ((-9, 17, 2.8), (-1, 24, 4.8), (9, 19, 3.8)):
+        mast = Mesh()
+        trunk(mast, [(0, 0, 3), (0, 0, high)], [0.35, 0.18], 4, (WOOD_DARK, WOOD))
+        mesh.add(mast, (0, y, 0))
+        for low, up, w in ((0.30, 0.62, wide), (0.66, 0.92, wide * 0.72)):
+            z0, z1 = high * low + 1, high * up + 1
+            top = [mesh.point(x * w, y + 0.5, z1) for x in (-0.85, 0, 0.85)]
+            mid = [mesh.point(x * w, y + 0.5 + (1.6 if x == 0 else 0.9), (z0 + z1) / 2) for x in (-1, 0, 1)]
+            bottom = [mesh.point(x * w, y + 0.5, z0) for x in (-1, 0, 1)]
+            for a, b in ((top, mid), (mid, bottom)):
+                for i in range(2):
+                    mesh.face([a[i], b[i], b[i + 1], a[i + 1]], [cloth, shade, cloth, cloth], True)
+    return mesh.baked(strength=0.3)
+
+
 #: name: (mesh, radius of what is solid, its height, sway, from where on the simpler one, from where on nothing); in metres
 def catalogue() -> list[tuple]:
     return [
@@ -311,4 +370,5 @@ def catalogue() -> list[tuple]:
         ("wreck_bow", wreck_ribs(range(3)), 0, 0, 0, 0, 100), ("wreck_stern", wreck_ribs(range(3, 6)), 0, 0, 0, 0, 100), ("wreck_side", wreck_side(), 0, 0, 0, 0, 100), ("wreck_mast", wreck_mast(), 0, 0, 0, 0, 100),
         ("spring", spring(), 1.4, 0.5, 0, 0, 60), ("fruit_bush", fruit_bush(), 0.5, 1, 40, 0, 50),
         ("night_flower", night_flower(), 1.35, 3, 40, 0, 60), ("night_flower_open", night_flower(True), 0, 0, 40, 0, 60), ("mushrooms", mushrooms(), 0, 0, 0, 0, 24),
+        ("amber", amber(), 0, 0, 0, 0, 0), ("boulder", boulder(), 1.4, 2.2, 0, 0, 90), ("ship_hull", ship_hull(), 0, 0, 0, 0, 0), ("ship_sails", ship_sails(), 0, 0, 0, 0, 0),
     ]

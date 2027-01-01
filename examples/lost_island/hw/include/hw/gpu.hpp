@@ -64,7 +64,8 @@ u32      field();     ///< since the start, 60 a second
 void     nextField(); ///< waits for it
 u32      shown();     ///< pictures so far
 u32      late();      ///< fields that a picture came too late, all in all
-hw::Load load(const hw::Work &work); ///< of the last picture
+/// Of the last picture. The CPU's part is all that was done since the one before, but for waiting.
+hw::Load load(const hw::Work &work);
 
 /// For the machine's interrupts.
 void onVBlank();

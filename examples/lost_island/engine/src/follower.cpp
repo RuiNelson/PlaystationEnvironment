@@ -45,6 +45,7 @@ void Follower::place() {
     const s32 lowest = least(world::height(where.x, where.z), 0) - kMetre * 2 / 5;
     where.y          = least(where.y, lowest);
     camera_.at       = where;
+    world::show(look_);
     camera_.heading  = heading_ & 4095;
     const s32 flat   = length(look_.x - where.x, look_.z - where.z);
     camera_.down     = turn(0, ec_angle(look_.y - where.y, flat));

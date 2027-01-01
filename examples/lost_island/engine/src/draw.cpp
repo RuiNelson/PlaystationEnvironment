@@ -1,5 +1,7 @@
 #include "engine/draw.hpp"
 
+#include "engine/image.hpp"
+
 namespace draw {
 
 hw::Work work;
@@ -17,6 +19,7 @@ struct State {
     Matrix looks[16];     ///< of upright things, by their heading
     u32    known;         ///< which of them have been made
     u32    phase;         ///< of the wind
+    s32    wind[8];       ///< how it bends what stands in it now; not everywhere the same
 } state;
 
 [[gnu::always_inline]] inline u32 half(u32 a, u32 b) { return ((a & 0x00FEFEFE) >> 1) + ((b & 0x00FEFEFE) >> 1); }
@@ -82,6 +85,26 @@ void middle(const Node &a, const Node &b, Node &out) {
     out.color   = half(a.color, b.color);
 }
 
+void fill(const Node &a, const Node &b, const Node &c, const Order &order) {
+    const auto wide = [](const Node &one, const Node &other) {
+        return distance(static_cast<s16>(one.screen) - static_cast<s16>(other.screen)) >= 1023 ||
+               distance((static_cast<s32>(one.screen) >> 16) - (static_cast<s32>(other.screen) >> 16)) >= 511;
+    };
+    if (a.depth <= static_cast<u32>(kTrust) || b.depth <= static_cast<u32>(kTrust) || c.depth <= static_cast<u32>(kTrust) || wide(a, c) || gpu::full(16))
+        return;
+    u32 *const p    = gpu::list->at;
+    u32       &slot = order.table[(a.depth + b.depth * 2 + c.depth) >> order.shift];
+    p[0]            = slot | 6u << 24;
+    p[1]            = a.color | 0x30000000;
+    p[2]            = a.screen;
+    p[3]            = b.color;
+    p[4]            = b.screen;
+    p[5]            = c.color;
+    p[6]            = c.screen;
+    slot            = hw::address(p);
+    gpu::list->at   = p + 7;
+}
+
 void cut(const Node &a, const Node &b, const Node &c, const Node &d, u32 code, const Order &order, u32 depth) {
     const s32 ax = static_cast<s16>(a.screen), bx = static_cast<s16>(b.screen), cx = static_cast<s16>(c.screen), dx = static_cast<s16>(d.screen);
     const s32 ay = static_cast<s32>(a.screen) >> 16, by = static_cast<s32>(b.screen) >> 16, cy = static_cast<s32>(c.screen) >> 16,
@@ -108,6 +131,14 @@ void cut(const Node &a, const Node &b, const Node &c, const Node &d, u32 code, c
         cut(up, b, centre, east, code, order, depth + 1);
         cut(west, centre, c, down, code, order, depth + 1);
         cut(centre, east, down, d, code, order, depth + 1);
+        // Beside it there may be somebody whose edge has no corner in the middle. What is between the two edges, a
+        // point here and there, is filled.
+        if (code == 0x38) {
+            fill(a, up, b, order);
+            fill(a, west, c, order);
+            fill(b, east, d, order);
+            fill(c, down, d, order);
+        }
         return;
     }
     if (right - left >= 1023 || bottom - top >= 511 || gpu::full(16))
@@ -147,7 +178,8 @@ namespace {
 
 /// A face of a model of which something is too near. The side that shows is told from the corner
 /// that is farthest from trouble.
-void carefulFace(const Model &model, const Face &face, u32 kind, const u32 *screen, const u32 *depths, const u32 *colors, const Order &order) {
+void carefulFace(const Model &model, const Face &face, u32 kind, const u32 *screen, const u32 *depths, const u32 *colors, const Order &order,
+                  u32 code) {
     Node nodes[4];
     for (u32 k = 0; k < 4; ++k) {
         const u32 corner = face.corner[k];
@@ -162,19 +194,19 @@ void carefulFace(const Model &model, const Face &face, u32 kind, const u32 *scre
         if (nx * (at.x >> 2) + ny * (at.y >> 2) + nz * (at.z >> 2) >= 0)
             return;
     }
-    careful(nodes, 0x38, order);
+    careful(nodes, code, order);
 }
 
 } // namespace
 
-HW_HOT void batches(const Model &model, const u32 *screen, const u32 *depths, const u32 *colors, const Order &order, bool near) {
+HW_HOT void batches(const Model &model, const u32 *screen, const u32 *depths, const u32 *colors, const Order &order, bool near, bool through) {
     const u8  *from  = model.batchList();
     u32       *at    = gpu::list->at;
     u32 *const table = order.table;
     const s32  shift = order.shift;
     for (u32 i = model.batches; i != 0; --i) {
         const Batch &batch = *reinterpret_cast<const Batch *>(from);
-        const u32    kind  = batch.kind, code = (0x20u | (kind & kQuad) << 3 | (kind & kShaded) << 2) << 24;
+        const u32    kind  = batch.kind, code = (0x20u | (kind & kQuad) << 3 | (kind & kShaded) << 2 | (through ? 2u : 0u)) << 24;
         from += sizeof(Batch);
         work.faces += batch.count;
         for (const u8 *const end = from + batch.count * sizeof(Face); from != end; from += sizeof(Face)) {
@@ -188,7 +220,7 @@ HW_HOT void batches(const Model &model, const u32 *screen, const u32 *depths, co
                       zc = static_cast<s32>(entry(depths, corner, 2)), zd = static_cast<s32>(entry(depths, corner, 3));
             if (near && (za <= kTrust || zb <= kTrust || zc <= kTrust || zd <= kTrust)) {
                 gpu::list->at = at;
-                carefulFace(model, *reinterpret_cast<const Face *>(from), kind, screen, depths, colors, order);
+                carefulFace(model, *reinterpret_cast<const Face *>(from), kind, screen, depths, colors, order, through ? 0x3A : 0x38);
                 at = gpu::list->at;
                 continue;
             }
@@ -222,7 +254,7 @@ HW_HOT void batches(const Model &model, const u32 *screen, const u32 *depths, co
     gpu::list->at = at;
 }
 
-void model(const Model &model, const Vector &place, s32 heading, s32 size) {
+void model(const Model &model, const Vector &place, s32 heading, s32 size, bool through) {
     const Vector middle = seen({place.x, place.y + times(model.middle * 16, size), place.z});
     const s32    radius = times(model.radius, size);
     if (!visible(middle, radius) || gpu::full(model.points * 24u + 512))
@@ -241,7 +273,7 @@ void model(const Model &model, const Vector &place, s32 heading, s32 size) {
         turned = gte::product(upright(heading, size));
     }
     if (model.sway != 0) { // the higher, the farther to the side
-        const s32 lean = times(ec_sine(static_cast<s32>(state.phase * 40) + ((place.x + place.z) >> 6)), model.sway);
+        const s32 lean = times(state.wind[static_cast<u32>(place.x + place.z) >> 15 & 7], model.sway);
         turned.m[1]    = static_cast<s16>(turned.m[1] + times(state.view.m[0], lean));
         turned.m[4]    = static_cast<s16>(turned.m[4] + times(state.view.m[3], lean));
         turned.m[7]    = static_cast<s16>(turned.m[7] + times(state.view.m[6], lean));
@@ -251,7 +283,7 @@ void model(const Model &model, const Vector &place, s32 heading, s32 size) {
     u32 *const screen = hw::scratchpad(), *const depths = screen + 126;
     transform(model.pointList(), model.points, screen, depths);
     const u32 *const colors = light::colors() + light::level(middle.z) * 256;
-    batches(model, screen, depths, colors, mains(), middle.z - radius < 4 * kTrust);
+    batches(model, screen, depths, colors, mains(), middle.z - radius < 4 * kTrust, through);
 }
 
 // ── The picture ─────────────────────────────────────────────────────────────
@@ -339,7 +371,8 @@ void sky() {
                 p[1 + i] = at(quad[i]);
         }
     }
-    if (hour.stars != 0) {
+    if (hour.stars != 0) { // they are added to the sky, so that they come out little by little
+        *gpu::add(1, kLights) = 0xE1000600;
         ec_random dice;
         ec_random_start(&dice, 77);
         for (u32 i = 0; i < 70; ++i) {
@@ -347,10 +380,11 @@ void sky() {
             const u32 bright = (100 + ec_random_below(&dice, 156)) * hour.stars >> 8;
             if (direction(heading, up, x, y)) {
                 u32 *const p = gpu::add(2, kLights);
-                p[0]         = 0x68000000 | bright * 0x010101;
+                p[0]         = 0x6A000000 | bright * 0x010101;
                 p[1]         = static_cast<u32>(y) << 16 | (static_cast<u32>(x) & 0xFFFF);
             }
         }
+        *gpu::add(1, kLights) = 0xE1000620;
     }
 }
 
@@ -366,12 +400,15 @@ void begin(const Camera &camera) {
     state.view   = ::view(camera.heading, camera.down);
     state.known  = 0;
     ++state.phase;
+    for (s32 i = 0; i < 8; ++i)
+        state.wind[i] = ec_sine(static_cast<s32>(state.phase * 40) + i * 512);
     work = {};
     light::refresh();
     gpu::open(light::hour().haze.word());
     gte::control<24>(static_cast<u32>(gpu::kWidth / 2) << 16);
     gte::control<25>(static_cast<u32>(gpu::kHeight / 2) << 16);
     gte::control<26>(static_cast<u32>(kLens));
+    image::send();
     sky();
 }
 
@@ -425,6 +462,17 @@ void box(s32 x, s32 y, s32 width, s32 height, u32 color, bool through, u32 slot)
     p[2]         = static_cast<u32>(height) << 16 | static_cast<u32>(width);
 }
 
+void fade(u32 grey, bool white) {
+    if (grey == 0)
+        return;
+    u32 *const p = gpu::add(5, kFront);
+    p[0]         = white ? 0xE1000620 : 0xE1000640;
+    p[1]         = 0x62000000 | least(grey, 255u) * 0x010101;
+    p[2]         = 0;
+    p[3]         = static_cast<u32>(gpu::kHeight) << 16 | gpu::kWidth;
+    p[4]         = 0xE1000600;
+}
+
 void glow(const Vector &place, s32 radius, u32 color) {
     s32 x, y, depth;
     if (!project(place, x, y, depth) || depth < 128 || gpu::full(64))
@@ -459,10 +507,12 @@ void shadow(const Vector &place, s32 radius) {
     const s32 across[4] = {k, radius, radius, k}, along[4] = {-radius, -k, k, radius};
     if (!visible(seen(place), radius >> 4))
         return;
+    // A large one reaches out before whom it belongs to, and still lies under their feet.
+    const s32 under = radius > kMetre / 2 ? -3 - (radius >> 2 >> kNearer) : -3;
     for (u32 i = 0; i < 3; ++i) {
         const Vector a = {place.x - across[i], place.y, place.z + along[i]}, b = {place.x + across[i], place.y, place.z + along[i]},
                      c = {place.x - across[i + 1], place.y, place.z + along[i + 1]}, d = {place.x + across[i + 1], place.y, place.z + along[i + 1]};
-        surface({{a, 0}, {b, 0}, {c, 0}, {d, 0}}, 0x3A, 6);
+        surface({{a, 0}, {b, 0}, {c, 0}, {d, 0}}, 0x3A, under);
     }
 }
 

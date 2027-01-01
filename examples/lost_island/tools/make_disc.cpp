@@ -1,9 +1,12 @@
 // Puts the game's disc together: every file of a folder, and the program for the console.
 //
 //   lost_island_make_disc ASSETS OUTPUT_FOLDER [--program FILE.bin]
+//   lost_island_make_disc --listen FOLDER
 //
 // The program is the game as machine code for the console, for address 80010000h; the disc then
-// starts by itself.
+// starts by itself. --listen only writes the sounds to a folder, as WAV files.
+
+#include "make_sounds.hpp"
 
 #include <algorithm>
 #include <array>
@@ -205,6 +208,10 @@ Bytes makeProgram(Bytes code) {
 } // namespace
 
 int main(int argc, char **argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--listen") {
+        std::filesystem::create_directories(argv[2]);
+        return makeSounds(argv[2]).empty() ? 1 : 0;
+    }
     if (argc != 3 && !(argc == 5 && std::string_view(argv[3]) == "--program")) {
         std::fprintf(stderr, "usage: %s ASSETS OUTPUT_FOLDER [--program FILE.bin]\n", argv[0]);
         return 2;
@@ -227,6 +234,10 @@ int main(int argc, char **argv) {
         if (entry.is_regular_file() && name.size() <= 12 && name[0] != '.' && std::ranges::none_of(name, [](char c) { return c >= 'a' && c <= 'z'; }))
             files.push_back(plain(name, load(entry.path())));
     }
+    const Bytes sounds = makeSounds();
+    if (sounds.empty())
+        return 1;
+    files.push_back(plain("SOUND.BIN", sounds));
     if (argc == 5) {
         files.push_back(plain("PSX.EXE", makeProgram(load(argv[4]))));
         constexpr std::string_view kBoot = "BOOT = cdrom:\\PSX.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFF00\r\n";

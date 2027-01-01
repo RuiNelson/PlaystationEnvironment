@@ -24,7 +24,7 @@ PLACES = {
     "Barrier": (-16, -16, 8.2),
     "Ravine": (-38, 2, 8.6),
     "Arena": (-60, 32, 9.0),
-    "Climb": (-56, 60, 14.0),
+    "Climb": (-56, 60, 12.5),
     "Ridge": (-34, 78, 21.0),
     "Lookout": (-10, 84, 27.0),
 }
@@ -38,7 +38,7 @@ TRAILS = [
 STREAM = [(100, -20), (74, -46), (52, -66), (36, -88), (44, -116), (60, -146), (66, -178), (68, -215)]
 #: One can go everywhere inside this, and along the corridor.
 OPEN = [(-122, -262), (-120, -120), (-106, -50), (-62, -24), (-22, -20), (30, -8), (84, -24), (116, -56), (124, -140), (122, -262)]
-CORRIDOR = [("Barrier", "Ravine", 6), ("Ravine", "Arena", 8), ("Arena", "Arena", 16), ("Arena", "Climb", 7), ("Climb", "Ridge", 6), ("Ridge", "Lookout", 7),
+CORRIDOR = [("Barrier", "Ravine", 6), ("Ravine", "Arena", 8), ("Arena", "Arena", 23), ("Arena", "Climb", 7), ("Climb", "Climb", 10), ("Climb", "Ridge", 6), ("Ridge", "Lookout", 7),
             ("Lookout", "Lookout", 10)]
 
 
@@ -127,7 +127,7 @@ def height(x, y):
     away, level, wide = trail(x, y)
     part = 1 - smooth(wide, wide + 9, away)
     z = z * (1 - part) + (level + 0.12 * noise(x, y, 9, 11)) * part
-    for name, radius in (("Arena", 14), ("Glade", 13), ("Hollow", 12), ("Lookout", 7), ("Spring", 8)):
+    for name, radius in (("Arena", 21), ("Climb", 5), ("Glade", 13), ("Hollow", 12), ("Lookout", 7), ("Spring", 8)):
         px, py, pz = PLACES[name]
         part = 1 - smooth(radius, radius + 8, np.hypot(x - px, y - py))
         z = z * (1 - part) + (pz + 0.15 * noise(x, y, 8, 13)) * part
@@ -211,7 +211,7 @@ def scatter(ground, dice: np.random.Generator):
         o, d, (away, _, wide) = float(outside(x, y)), float(stream(x, y)), trail(x, y)
         z = ground(x, y)
         steep = math.hypot(ground(x + 2, y) - ground(x - 2, y), ground(x, y + 2) - ground(x, y - 2)) / 4
-        glade = min(math.hypot(x - PLACES[n][0], y - PLACES[n][1]) - r for n, r in (("Glade", 12), ("Arena", 13), ("Hollow", 9), ("Lookout", 9), ("Spring", 5)))
+        glade = min(math.hypot(x - PLACES[n][0], y - PLACES[n][1]) - r for n, r in (("Glade", 12), ("Arena", 21), ("Climb", 7), ("Hollow", 9), ("Lookout", 9), ("Spring", 5)))
         free = away > wide + 1.1 and d > 4.4 and glade > 0
         kind = dice.random()
         if o > 26 and y < 40 or o > 34 or z > 34:

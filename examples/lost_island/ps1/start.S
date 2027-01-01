@@ -5,7 +5,7 @@
     .globl _start
 _start:
     lui   $sp, 0x8020
-    addiu $sp, $sp, -0x10
+    addiu $sp, $sp, -0x100   # what is above is for tests: see finished() in hw/machine.hpp
     la    $t0, __bss_start
     la    $t1, __bss_end
 1:  sw    $zero, 0($t0)
