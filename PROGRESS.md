@@ -43,7 +43,8 @@ the whole area. The owner has played it on the PC, and finds its sounds and diff
 stages are done. Since then regions of the island, animals, some models and sounds come from the
 disc while the game goes on, without ever deciding what happens in it. The owner has played that on an
 emulator, and asked for a better jaguar: it is now larger, has a painted coat, 22 movements, a fight in
-three parts with music, and two scenes, and no other animal comes while it is there. The rest of the island, which
+three parts with music, and two scenes, and no other animal comes while it is there. She wakes in a scene of her own, with a
+detailed face that comes from the disc while the shot before it is shown. The rest of the island, which
 its GAME.md has under "Later", is the owner's to decide.
 
 ### Where to resume

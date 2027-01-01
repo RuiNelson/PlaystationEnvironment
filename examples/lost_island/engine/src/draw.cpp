@@ -8,7 +8,7 @@ hw::Work work;
 
 namespace {
 
-constexpr u32 kListWords = 24 * 1024;
+constexpr u32 kListWords = 36 * 1024; ///< the detailed face takes most of it
 constexpr s32 kNear      = 64;         ///< 256ths of a metre
 constexpr s32 kTrust     = kLens / 2;  ///< the GTE takes whatever is nearer than this for being just there
 constexpr s32 kAcross    = 302, kUp = 283; ///< the length of the lens and half the picture together, for its edges
@@ -395,7 +395,7 @@ void start() {
     gpu::start(kSlots, kListWords);
 }
 
-void begin(const Camera &camera) {
+void begin(const Camera &camera, s32 plain) {
     state.camera = camera;
     state.view   = ::view(camera.heading, camera.down);
     state.known  = 0;
@@ -404,12 +404,13 @@ void begin(const Camera &camera) {
         state.wind[i] = ec_sine(static_cast<s32>(state.phase * 40) + i * 512);
     work = {};
     light::refresh();
-    gpu::open(light::hour().haze.word());
+    gpu::open(plain >= 0 ? static_cast<u32>(plain) : light::hour().haze.word());
     gte::control<24>(static_cast<u32>(gpu::kWidth / 2) << 16);
     gte::control<25>(static_cast<u32>(gpu::kHeight / 2) << 16);
     gte::control<26>(static_cast<u32>(kLens));
     image::send();
-    sky();
+    if (plain < 0)
+        sky();
 }
 
 void finish() { gpu::submit(); }

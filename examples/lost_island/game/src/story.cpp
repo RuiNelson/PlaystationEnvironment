@@ -232,16 +232,7 @@ void opening() {
     state.extra = kNothing;
     talk::clear();
     hours::turn(hours::kMorning, 0);
-    game::dim = 255;
-    girl.body.play(beatriz::kLie, 0, true);
-    girl.act = Girl::Still;
-    game::fade(0, 70, onBeach);
-    talk::say("Sand...", 60);
-    talk::say("I am alive.", 80);
-    if (game::scene(120, onBeach)) {
-        girl.body.play(beatriz::kRise, 6, true);
-        game::scene(80, above);
-    }
+    awakening::play();
     talk::clear();
     girl.act = Girl::Free;
     girl.body.play(beatriz::kIdle, 6);

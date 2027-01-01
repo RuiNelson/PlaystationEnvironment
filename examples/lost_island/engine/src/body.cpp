@@ -5,7 +5,7 @@ namespace {
 constexpr u32 kNest = 256; ///< slots for the order of its own faces
 
 /// For whoever is being drawn. All bodies share it.
-constexpr u32 kMostPoints = 720, kMostShades = 1000;
+constexpr u32 kMostPoints = 780, kMostShades = 1000;
 u32 screen[kMostPoints], depths[kMostPoints], colors[kMostShades];
 
 Body::Turn blended(const Body::Turn &a, const Body::Turn &b, s32 part) {

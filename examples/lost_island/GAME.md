@@ -22,9 +22,11 @@ whether there is a way off.
 
 ## Maria Beatriz
 
-A normal young woman, a little plump, with a round face, green eyes, and long golden hair with a
-braid around her head. She wears a plain linen dress with ochre trim, a laced belt, a short cape and leather
-shoes. She was no fighter and no witch before; she is stubborn, curious and practical, and says little.
+A normal young woman, a little plump, with a round face, wide green eyes, strong brows and the beginning of a smile.
+Her long golden hair is wavy and parted at one side, with a thin braid in it, and one lock lies on her shoulder. She
+wears a plain linen dress with ochre trim under a laced russet bodice, a belt with a pouch, a short russet cape and
+leather shoes. She was no fighter and no witch before; she is stubborn, curious and practical, and says little. It shows
+in how she stands: upright, a hand at her belt, looking around.
 
 ## Playing
 
@@ -98,7 +100,9 @@ After a defeat there is only its roar.
 
 About a quarter of an hour, without loading in between, from morning to the next dawn.
 
-1. **The wreck.** Storm, a few words, and the beach. She learns to move, and finds the stick.
+1. **The wreck.** Storm, a few words, and the beach. She lies on her back, seen from straight above, nothing but her and
+   the sand. Then her face from very near: the light is too bright at first, she frowns, looks around, understands, and
+   smiles a little. She gets up. Then she learns to move, and finds the stick.
 2. **The dunes.** Snakes in the grass, fruit, and the first spring.
 3. **The jungle.** Paths, a stream with a fallen trunk across, and a hollow full of bats. The day goes by.
 4. **The glade.** At dusk the fireflies come to her, and she learns Light.
@@ -109,7 +113,7 @@ About a quarter of an hour, without loading in between, from morning to the next
 
 ## Look
 
-Flat, colourful polygons and almost no textures (only the jaguar has a painted coat): warm sand, deep greens, turquoise water, haze over
+Flat, colourful polygons and almost no textures (only the jaguar has a painted coat, and her hair a texture when her face is seen from near): warm sand, deep greens, turquoise water, haze over
 the hills. The light tells the hour, and the hour tells the mood. Shapes have to be readable at
 320x240: animals stand out from the ground they are on, paths are lighter than what is around them,
 and what can be used is brighter still.

@@ -12,6 +12,13 @@ The font of captures and of the controls screen,
 [font8x8](https://github.com/dhepper/font8x8) by Daniel Hepper, after Marcel Sondaar and
 IBM's VGA fonts. It is in the public domain.
 
+### Human Base Meshes
+
+The head, neck and eyes in `examples/lost_island/blender/head/head.blend`, from which the face in
+`examples/lost_island/assets/PORTRAIT.BIN` was made, are from Blender's
+[Human Base Meshes](https://www.blender.org/download/demo-files/), version 1.4, by the Blender community
+and Blender Studio; these models are by Dan Ulrich. They are in the public domain (CC0).
+
 ## Built into the library
 
 CMake downloads these, or finds SDL3 installed. They become part of the library or of

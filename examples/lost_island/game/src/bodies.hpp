@@ -37,4 +37,7 @@ enum Scene : unsigned { kEmerge = 64, kSnarl, kWake, kWatch, kStand, kWalk, kLoo
 } // namespace jaguar
 
 constexpr unsigned kScenePack = 4; ///< a MotionBank for her, and one for the jaguar
-constexpr unsigned kAnimalPacks = 5;
+/// How she wakes on the beach, from Body::kBorrowed on; also a pack.
+enum Waking : unsigned { kOnBack = 64, kSitUp };
+constexpr unsigned kWakePack = 5;
+constexpr unsigned kAnimalPacks = 6;

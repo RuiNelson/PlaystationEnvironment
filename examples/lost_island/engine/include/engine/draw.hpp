@@ -40,7 +40,8 @@ struct Camera {
 extern hw::Work work;
 
 void start();
-void begin(const Camera &camera);
+/// With @p plain there is neither sky nor sea, but that one colour: for what fills the picture by itself.
+void begin(const Camera &camera, s32 plain = -1);
 void finish();
 
 const Camera &camera();

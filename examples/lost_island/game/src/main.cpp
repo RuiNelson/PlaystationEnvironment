@@ -123,10 +123,10 @@ void program::run() {
     hw::release(mark);
     card::name("BELISL-00001ISLAND", "LOST ISLAND");
     stream::start();
-    // The large place is the jaguar's. The others are for all that is ever near at the same time.
-    static constexpr const char *kPackFiles[] = {"PROPS.BIN", "ANIMALS.BIN"};
-    static constexpr u8          kPackPlaces[] = {28, 4, 4, 4, 4, 4, 4, 4};
-    packs::start(kPackFiles, 2, kPackPlaces, 8);
+    // The large place has the jaguar, or her head from near: never both. The others are for all that is ever near at the same time.
+    static constexpr const char *kPackFiles[] = {"PROPS.BIN", "ANIMALS.BIN", "PORTRAIT.BIN"};
+    static constexpr u8          kPackPlaces[] = {70, 4, 4, 4, 4, 4, 4, 4};
+    packs::start(kPackFiles, 3, kPackPlaces, 8);
     disc::File regions{};
     disc::find("REGIONS.BIN", regions);
     world::start(static_cast<const Island *>(disc::load("ISLAND.BIN")), regions);

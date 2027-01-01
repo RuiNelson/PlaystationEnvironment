@@ -185,7 +185,7 @@ class Skin:
                 one += struct.pack("<8B", *(int(np.clip(round(v), 0, 255)) for i in order for v in uv[i]))
             faces[(len(corners) == 3) + (2 if uv else 0)].append(one)
         keys, heads = self.keys(motions, scale)
-        assert at <= 720 and len(shade_number) <= 1000, (at, len(shade_number))
+        assert at <= 780 and len(shade_number) <= 1000, (at, len(shade_number))
         sections, offsets, end = [table, points, shades, b"".join(faces[0] + faces[1] + faces[2] + faces[3])], [], 40
         for one in sections:
             one += b"\0" * (-len(one) % 4)

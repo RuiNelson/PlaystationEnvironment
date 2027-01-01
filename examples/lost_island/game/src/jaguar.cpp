@@ -492,6 +492,8 @@ void draw(Creature &c) {
 }
 
 void prepare() {
+    if (awakening::packsNear() != 0)
+        return; // the place for a texture has her hair now
     const Image *const coat = static_cast<const Image *>(packs::item(kPropPacks + ::jaguar::kPack, 1));
     if (coat)
         image::show(coat);

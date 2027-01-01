@@ -26,7 +26,7 @@ void step(bool scene) {
     hours::step();
     ambience::step();
     jaguarFight::prepare();
-    world::around(girl.place, creatures::packsNear(), creatures::packsNeeded() | story::packsNeeded());
+    world::around(girl.place, creatures::packsNear() | awakening::packsNear(), creatures::packsNeeded() | story::packsNeeded() | awakening::packsNeeded());
     if (quake != 0)
         --quake;
     if (frozen != 0) {
@@ -66,15 +66,18 @@ void show(const draw::Camera *camera, bool plain) {
         now.down += times(ec_sine(t * 1500), force * 2);
         now.heading += times(ec_sine(t * 1130 + 700), force);
     }
-    draw::begin(now);
+    draw::begin(now, awakening::alone() ? 0x1C3C5C : -1); // the shade of her hair, between its locks
     audio::listen(camera ? camera->at : girl.place, draw::camera().heading);
-    world::draw();
-    spots::draw();
-    magic::draw();
-    creatures::draw();
-    girl.draw();
-    sparks::draw();
-    story::drawScene();
+    awakening::draw();
+    if (!awakening::alone()) {
+        world::draw();
+        spots::draw();
+        magic::draw();
+        creatures::draw();
+        girl.draw();
+        sparks::draw();
+        story::drawScene();
+    }
     if (plain) {
         text::large(gpu::kWidth / 2, 70, "LOST ISLAND", 3, 0x70D8F8);
         text::centred(gpu::kWidth / 2, 112, "End of the first part");

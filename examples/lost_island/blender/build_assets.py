@@ -163,8 +163,12 @@ def build_bodies() -> None:
         lines += [f"}} // namespace {name}", ""]
     # Last the movements of the scenes, which are only there while they are shown.
     animals.append(banks)
+    waking = beatriz.wake_motions()
+    animals.append([beatriz.body().bank(waking)])
     write("ANIMALS.BIN", pack.packs(animals))
-    lines += [f"constexpr unsigned kScenePack = {len(animals) - 1}; ///< a MotionBank for her, and one for the jaguar", f"constexpr unsigned kAnimalPacks = {len(animals)};", ""]
+    lines += [f"constexpr unsigned kScenePack = {len(animals) - 2}; ///< a MotionBank for her, and one for the jaguar",
+              "/// How she wakes on the beach, from Body::kBorrowed on; also a pack.", "enum Waking : unsigned { " + ", ".join(f"k{motion[0]}" + (" = 64" if i == 0 else "") for i, motion in enumerate(waking)) + " };",
+              f"constexpr unsigned kWakePack = {len(animals) - 1};", f"constexpr unsigned kAnimalPacks = {len(animals)};", ""]
     with open(os.path.join(HERE, "..", "game", "src", "bodies.hpp"), "w") as file:
         file.write("\n".join(lines))
 

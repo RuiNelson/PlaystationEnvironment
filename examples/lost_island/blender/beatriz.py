@@ -1,5 +1,6 @@
-"""Maria Beatriz: a young woman, a little plump, with a round face, golden braided hair and green
-eyes, in a plain linen dress with ochre trim, a laced belt, a short cape and leather shoes."""
+"""Maria Beatriz: a young woman, a little plump, with a round face, wide green eyes, strong brows and long
+wavy golden hair, parted at one side, with a thin braid in it. She wears a plain linen dress under a laced russet
+bodice, a belt with a pouch, a short cape and leather shoes."""
 
 from __future__ import annotations
 
@@ -10,8 +11,9 @@ import numpy as np
 from mesh import mix, rgb
 from skin import Skin, oval
 
-SKIN, BLUSH, LIP = rgb("f2c4a0"), rgb("eda288"), rgb("c8605a")
-HAIR, HAIR_DARK, HAIR_LIGHT = rgb("d8a03a"), rgb("a8702a"), rgb("f0c860")
+SKIN, BLUSH, LIP, LIP_LIGHT = rgb("f2c4a0"), rgb("eb9c84"), rgb("b84c4c"), rgb("d8746c")
+HAIR, HAIR_DARK, HAIR_LIGHT, ROOTS = rgb("cf9a3c"), rgb("9c682a"), rgb("e6bd60"), rgb("7c522c")
+RUSSET, RUSSET_DARK, RUSSET_LIGHT = rgb("a4562e"), rgb("70381f"), rgb("c07440")
 LINEN, LINEN_DARK = rgb("efe6d2"), rgb("cbbb9c")
 TRIM, LEATHER, LEATHER_DARK = rgb("c08a34"), rgb("85532e"), rgb("553422")
 WOOD, WOOD_PALE = rgb("7a5232"), rgb("a87c50")
@@ -46,9 +48,10 @@ def body() -> Skin:
         owners = ["leg_r" if p[0] > 0.09 else "leg_l" if p[0] < -0.09 else "hips" for p in points] if legs else "hips"
         return owners, points, color
 
-    skin.tube([hem(0.335, 0.325, 0.30, TRIM, True), hem(0.385, 0.312, 0.285, TRIM * 0.95, True)], painted=2)
-    skin.tube([hem(0.385, 0.312, 0.285, LINEN_DARK, True), hem(0.62, 0.286, 0.254, LINEN, True), hem(0.87, 0.250, 0.208, LINEN, False),
-                       hem(1.045, 0.188, 0.158, LINEN_DARK, False)], painted=2)
+    folds = lambda light, dark: [light if i % 2 else dark for i in range(10)]
+    skin.tube([hem(0.335, 0.335, 0.31, TRIM, True), hem(0.385, 0.322, 0.295, TRIM * 0.95, True)], painted=2)
+    skin.tube([hem(0.385, 0.322, 0.295, folds(LINEN, LINEN_DARK * 0.9), True), hem(0.62, 0.300, 0.268, folds(LINEN, mix(LINEN, LINEN_DARK, 0.7)), True),
+               hem(0.87, 0.270, 0.226, LINEN, False), hem(1.045, 0.186, 0.158, LINEN_DARK, False)], painted=2)
     skin.part()  # dark below it, where nothing else would be
     under = [skin.point("hips", p) for p in oval((0, 0, 0.43), 0.29, 0.265, 6)]
     skin.face(under[:4][::-1], LINEN_DARK * 0.35)
@@ -61,13 +64,24 @@ def body() -> Skin:
     lace = [skin.point("hips", p) for p in ((-0.022, 0.176, 1.05), (0.022, 0.176, 1.05), (0.03, 0.222, 0.80), (-0.004, 0.226, 0.79))]
     skin.face(lace, [LEATHER, LEATHER, LEATHER_DARK, LEATHER_DARK], 4)
 
-    # The bodice. Below the neckline all is linen.
+    # A pouch at her left, with a flap.
+    skin.part()
+    box = [[skin.point("hips", (x, y, z)) for x, y in ((-0.235, 0.085), (-0.165, 0.160), (-0.140, 0.135), (-0.210, 0.060))] for z in (0.865, 0.985)]
+    for i in range(4):
+        j = (i + 1) % 4
+        skin.both([box[0][i], box[0][j], box[1][j], box[1][i]], [LEATHER_DARK, LEATHER_DARK, LEATHER, LEATHER], 3)
+    flap = [skin.point("hips", p) for p in ((-0.241, 0.088, 0.935), (-0.169, 0.166, 0.935), (-0.165, 0.160, 0.990), (-0.235, 0.085, 0.990))]
+    skin.both(flap, [RUSSET_LIGHT, RUSSET_LIGHT, LEATHER, LEATHER], 4)
+
+    # The bodice.
     def torso(z, wide, deep, y, color, front=1.0):
         return "chest", oval((0, y, z), wide, deep, count, start, front), color
 
-    neck = [TRIM] * count
-    skin.tube([torso(1.115, 0.182, 0.152, 0.0, LINEN_DARK), torso(1.20, 0.190, 0.150, 0.004, LINEN, 1.14), torso(1.285, 0.205, 0.152, 0.006, LINEN, 1.28),
-               torso(1.365, 0.200, 0.132, 0.0, LINEN, 1.10), torso(1.428, 0.156, 0.098, -0.004, neck)])
+    # Linen shows at the shoulders, and the russet bodice is laced over it.
+    front = lambda one, other: [one if i in (1, 2) else other for i in range(count)]
+    skin.tube([torso(1.115, 0.180, 0.152, 0.0, RUSSET_DARK), torso(1.20, 0.190, 0.152, 0.004, RUSSET, 1.15), torso(1.285, 0.207, 0.154, 0.006, RUSSET, 1.30),
+               torso(1.335, 0.206, 0.146, 0.003, front(RUSSET_LIGHT, RUSSET), 1.24)])
+    skin.tube([torso(1.335, 0.204, 0.144, 0.003, LINEN_DARK, 1.24), torso(1.375, 0.199, 0.130, 0.0, LINEN, 1.12), torso(1.428, 0.156, 0.098, -0.004, [TRIM] * count)])
     # Shoulders and neck.
     skin.tube([torso(1.428, 0.156, 0.098, -0.004, SKIN * 0.93), torso(1.462, 0.074, 0.064, -0.004, SKIN * 0.96), ("head", oval((0, 0.002, 1.565), 0.052, 0.052, count, start), SKIN * 0.86)])
     # Lacing on the bodice.
@@ -75,9 +89,9 @@ def body() -> Skin:
     for low, high in ((1.14, 1.20), (1.21, 1.27)):
         y = 0.176 if low < 1.2 else 0.200
         a, b, c, d = (skin.point("chest", p) for p in ((-0.028, y - 0.012, low), (-0.018, y - 0.012, low - 0.008), (0.028, y + 0.004, high), (0.018, y + 0.004, high + 0.008)))
-        skin.face([d, c, b, a], TRIM * 0.8, 2)
+        skin.face([d, c, b, a], LINEN, 2)
         a, b, c, d = (skin.point("chest", p) for p in ((0.018, y - 0.012, low - 0.008), (0.028, y - 0.012, low), (-0.018, y + 0.004, high + 0.008), (-0.028, y + 0.004, high)))
-        skin.face([d, c, b, a], TRIM * 0.8, 2)
+        skin.face([d, c, b, a], LINEN, 2)
 
     # ── Arms ──
     for side, arm, fore in ((-1, "arm_l", "fore_l"), (1, "arm_r", "fore_r")):
@@ -125,8 +139,8 @@ def body() -> Skin:
     # ── The cape, over the shoulders and down to the waist ──
     skin.part()
     rows = []
-    for z, wide, y, joint, color in ((1.445, 0.102, -0.074, "chest", TRIM), (1.405, 0.198, -0.098, "chest", LINEN), (1.20, 0.226, -0.165, "cape", LINEN_DARK),
-                                     (0.99, 0.246, -0.200, "cape", LINEN_DARK), (0.955, 0.249, -0.203, "cape", TRIM)):
+    for z, wide, y, joint, color in ((1.445, 0.102, -0.074, "chest", TRIM), (1.405, 0.198, -0.098, "chest", RUSSET_LIGHT), (1.20, 0.226, -0.165, "cape", RUSSET),
+                                     (0.99, 0.246, -0.200, "cape", RUSSET_DARK), (0.955, 0.249, -0.203, "cape", TRIM)):
         bend = 0.055 if z > 1.3 else 0.05
         rows.append(([skin.point(joint, (wide * t, y + bend * t * t * (1.6 if z > 1.3 else 1.0), z - 0.03 * abs(t) * (z > 1.4))) for t in (-1, -0.45, 0.45, 1)], color))
     for (low, a), (high, b) in zip(rows[1:], rows):
@@ -157,7 +171,7 @@ def figure(skin: Skin) -> None:
             middle = np.interp(p[2], [0.80, 0.915, 1.07, 1.175, 1.28, 1.385, 1.425], [0.244, 0.247, 0.241, 0.234, 0.226, 0.208, 0.168])
             skin.points[i] = np.array([side * (middle - 0.014 + (side * p[0] - middle) * 0.98), p[1] * 0.99, p[2]])
         else:
-            wide = np.interp(p[2], heights, [0.95, 0.95, 0.965, 0.935, 0.93, 0.94, 0.94, 0.925, 0.91, 0.94])
+            wide = np.interp(p[2], heights, [0.95, 0.96, 0.985, 0.925, 0.915, 0.945, 0.965, 0.935, 0.91, 0.94])
             deep = np.interp(p[2], heights, [0.95, 0.95, 0.98, 0.96, 0.96, 0.98, 0.97, 0.97, 0.95, 0.96])
             skin.points[i] = p * [wide, deep, 1]
 
@@ -178,35 +192,47 @@ def head(skin: Skin) -> None:
                        level(1.668, 0.098, 0.102, 0.0, face), level(1.715, 0.097, 0.101, 0.0, side), level(1.765, 0.085, 0.09, -0.004, side)], bottom=True,
                       # Under the hair there is nothing.
                       skip=lambda ring, i: 4 <= i <= 7 or (i in (3, 8) and ring >= 3))
-    # The nose: a small wedge.
+    # The nose: a small wedge, hardly darker at one side.
     skin.part()
-    a, b, c, d = (skin.point("head", p) for p in ((0, 0.104, 1.678), (-0.015, 0.101, 1.636), (0.015, 0.101, 1.636), (0, 0.117, 1.641)))
-    skin.face([a, d, b], SKIN * 0.96, 2)
+    a, b, c, d = (skin.point("head", p) for p in ((0, 0.103, 1.668), (-0.013, 0.101, 1.634), (0.013, 0.101, 1.634), (0, 0.116, 1.639)))
+    skin.face([a, d, b], SKIN * 0.97, 2)
     skin.face([a, c, d], SKIN * 1.03, 2)
-    skin.face([b, d, c], SKIN * 0.78, 2)
+    skin.face([b, d, c], SKIN * 0.82, 2)
 
     def paint(points, color, layer):
         skin.face([skin.point("head", p) for p in points], color, layer)
 
-    # Eyes: white, blue, a dark line above, and brows. The face is flat between its columns, at 36 degrees.
-    white, green, dark = rgb("fbf8f0"), rgb("3c9450"), rgb("4a2c20")
+    # Eyes: wide open, and higher at the outside; what droops there looks sad. The face is flat between its columns.
+    white, green, light, dark = rgb("fdfaf2"), rgb("2f8a48"), rgb("7cc868"), rgb("3c2218")
     for s in (-1, 1):
         def at(x, z, out=0.0):
-            # On the face between the middle column and the next one.
-            return (s * x, 0.1035 - 0.325 * x + out, z)
+            # On the face between the middle column and the next one, and around that.
+            return (s * x, 0.1035 - 0.325 * x - 0.55 * max(0.0, x - 0.056) + out, z)
 
         def patch(points, color, out, layer):
             # From in front, the east is on the left.
-            points = [at(x, z, out) for x, z in points]
-            paint(points if s < 0 else points[::-1], color, layer)
+            points, color = [at(x, z, out) for x, z in points], color if np.ndim(color[0]) else [color] * len(points)
+            paint(points if s < 0 else points[::-1], color if s < 0 else color[::-1], layer)
 
-        patch([(0.018, 1.671), (0.050, 1.669), (0.056, 1.685), (0.022, 1.690)], white, 0.002, 3)
-        patch([(0.026, 1.669), (0.045, 1.668), (0.046, 1.688), (0.026, 1.690)], green, 0.003, 4)
-        patch([(0.031, 1.673), (0.040, 1.673), (0.040, 1.686), (0.031, 1.686)], dark * 0.4, 0.004, 5)
-        patch([(0.039, 1.682), (0.043, 1.682), (0.043, 1.687), (0.039, 1.687)], white, 0.005, 6)
-        patch([(0.017, 1.688), (0.057, 1.684), (0.063, 1.688), (0.020, 1.695)], dark, 0.004, 6)
-        patch([(0.017, 1.713), (0.056, 1.709), (0.058, 1.714), (0.019, 1.719)], HAIR_DARK * 0.85, 0.003, 3)
-    paint([(0.024, 0.0985, 1.606), (0, 0.106, 1.594), (-0.024, 0.0985, 1.606), (0, 0.107, 1.606)], LIP, 3)
+        patch([(0.015, 1.671), (0.026, 1.662), (0.046, 1.664), (0.059, 1.677)], white, 0.002, 3)
+        patch([(0.015, 1.671), (0.059, 1.677), (0.049, 1.692), (0.026, 1.690)], white, 0.002, 3)
+        patch([(0.026, 1.674), (0.031, 1.663), (0.042, 1.6635), (0.047, 1.674)], [green, light, light, green], 0.003, 4)
+        patch([(0.026, 1.674), (0.047, 1.674), (0.043, 1.690), (0.030, 1.690)], [green, green, green * 0.55, green * 0.55], 0.003, 4)
+        patch([(0.032, 1.669), (0.041, 1.669), (0.041, 1.683), (0.032, 1.683)], dark * 0.35, 0.004, 5)
+        # The same side for both: the light comes from there.
+        glint = (0.040, 0.046) if s > 0 else (0.027, 0.033)
+        patch([(glint[0], 1.679), (glint[1], 1.679), (glint[1], 1.686), (glint[0], 1.686)], white, 0.005, 6)
+        patch([(0.012, 1.672), (0.026, 1.688), (0.027, 1.694), (0.014, 1.679)], dark, 0.004, 6)
+        patch([(0.026, 1.688), (0.049, 1.690), (0.051, 1.697), (0.027, 1.694)], dark, 0.004, 6)
+        patch([(0.049, 1.690), (0.060, 1.678), (0.067, 1.689), (0.051, 1.697)], dark, 0.004, 6)
+        # Brows: strong, lowest at the nose, and one of them a little higher than the other.
+        up = 0.003 if s > 0 else 0.0
+        patch([(0.014, 1.701), (0.043, 1.708 + up), (0.042, 1.7155 + up), (0.014, 1.7095)], ROOTS, 0.003, 3)
+        patch([(0.043, 1.708 + up), (0.066, 1.705 + up), (0.065, 1.709 + up), (0.042, 1.7155 + up)], ROOTS, 0.003, 3)
+    # The mouth: full, and with the beginning of a smile, more at one side.
+    lips = lambda x, z, out=0.0: (x, 0.1055 - 0.28 * abs(x) + out, z)
+    paint([lips(0.029, 1.6150), lips(0, 1.6030), lips(-0.027, 1.6115), lips(0, 1.6130)], LIP, 3)
+    paint([lips(0.023, 1.6105), lips(0.010, 1.5925, 0.001), lips(-0.010, 1.5915, 0.001), lips(-0.022, 1.6080)], LIP_LIGHT, 2)
 
     # Ears: small and round, close to the head.
     for s in (-1, 1):
@@ -215,20 +241,20 @@ def head(skin: Skin) -> None:
         skin.both(rim[:4] if s > 0 else rim[:4][::-1], SKIN * 0.95, 3)
         skin.both([rim[0], rim[3], rim[4]] if s > 0 else [rim[4], rim[3], rim[0]], SKIN * 0.85, 3)
 
-    # ── Hair: a cap, open at the face; a braid around it; long hair down the back ──
+    # ── Hair: a cap with a parting over her left eye, where it is darker; waves down the back; and locks at the front ──
     skin.part()
-    top = skin.point("head", (0, -0.012, 1.812))
+    part = -0.030
+    top = skin.point("head", (part, 0.010, 1.826))
     levels = []
-    for z, wide, deep, y in ((1.645, 0.106, 0.112, -0.012), (1.715, 0.113, 0.118, -0.008), (1.772, 0.095, 0.103, -0.008)):
+    for z, wide, deep, y in ((1.640, 0.116, 0.118, -0.014), (1.715, 0.122, 0.124, -0.010), (1.785, 0.100, 0.106, -0.008)):
         points = oval((0, y, z), wide, deep, columns, turn)
-        # Forehead: the hairline goes back from its middle.
-        for i in (0, 1, 2):
+        for i in (0, 1, 2):  # the hairline
             if z < 1.70:
                 points[i] = None
             elif z < 1.75:
-                points[i] = np.array([points[i][0] * 0.98, points[i][1] - 0.004, 1.735 if i == 1 else 1.722])
+                points[i] = np.array([points[i][0] * 0.94, points[i][1] - 0.008, (1.728, 1.742, 1.732)[i]])
         levels.append([None if p is None else skin.point("head", p) for p in points])
-    shade = lambda k, i: [mix(HAIR_DARK, HAIR, 0.6), HAIR, HAIR_LIGHT][k] * (0.94 if i % 2 else 1.04)
+    shade = lambda k, i: [HAIR, mix(HAIR, HAIR_LIGHT, 0.6), mix(HAIR, ROOTS, 0.35)][k] * (0.93 if i % 2 else 1.05)
     for k in (0, 1):
         for i in range(columns):
             j = (i + 1) % columns
@@ -238,41 +264,56 @@ def head(skin: Skin) -> None:
             if len(keep) > 2:
                 skin.face([corners[n] for n in keep], [colors[n] for n in keep])
     for i in range(columns):
-        skin.face([levels[2][i], levels[2][(i + 1) % columns], top], [shade(2, i), shade(2, i + 1), HAIR])
+        skin.face([levels[2][i], levels[2][(i + 1) % columns], top], [shade(2, i), shade(2, i + 1), ROOTS])
 
-    # The braid: twelve strands across a ring that is higher in front.
-    around = []
-    for i in range(12):
-        a = 2 * math.pi * i / 12
-        x, y = math.cos(a), math.sin(a)
-        centre = np.array([x * 0.112, y * 0.112 - 0.008, 1.738 + 0.018 * y])
-        out, up = np.array([x, y, 0.0]), np.array([0, 0, 1.0])
-        thick = 0.021 if i % 2 else 0.013
-        around.append([skin.point("head", p) for p in (centre + out * thick - up * 0.004, centre + up * (0.008 + thick), centre - up * (0.006 + thick))])
-    skin.part()
-    for i in range(12):
-        j = (i + 1) % 12
-        color = HAIR_LIGHT if i % 2 else HAIR
-        a, b = around[i], around[j]
-        skin.face([a[2], b[2], b[0], a[0]], [HAIR_DARK, HAIR_DARK, color, color])
-        skin.face([a[0], b[0], b[1], a[1]], [color, color, HAIR_LIGHT, HAIR_LIGHT])
+    # Down the back, in waves.
+    def lock(z, wide, deep, x, y, joint, color):
+        other = color * 0.76
+        return joint, oval((x, y, z), wide, deep, 8, math.pi / 8), [color if i % 2 else other for i in range(8)]
 
-    # Down the back.
-    def lock(z, wide, deep, y, joint, color):
-        return joint, oval((0, y, z), wide, deep, 6, 0), color
+    skin.tube([lock(1.735, 0.104, 0.058, 0.0, -0.062, "head", HAIR), lock(1.625, 0.132, 0.064, 0.004, -0.084, "head", HAIR_LIGHT), lock(1.515, 0.122, 0.056, -0.006, -0.108, "hair", HAIR),
+               lock(1.400, 0.142, 0.056, 0.008, -0.146, "hair", HAIR_LIGHT), lock(1.285, 0.118, 0.048, -0.008, -0.178, "hair", HAIR), lock(1.175, 0.122, 0.042, 0.010, -0.204, "hair", HAIR_LIGHT),
+               lock(1.060, 0.040, 0.022, -0.006, -0.222, "hair", HAIR_DARK)], top=True, painted=2)
 
-    skin.tube([lock(1.70, 0.098, 0.050, -0.072, "head", HAIR), lock(1.56, 0.108, 0.050, -0.092, "hair", HAIR), lock(1.38, 0.104, 0.045, -0.145, "hair", HAIR_LIGHT * 0.97),
-               lock(1.18, 0.076, 0.036, -0.208, "hair", HAIR), lock(1.05, 0.026, 0.018, -0.226, "hair", HAIR_DARK)], top=True, painted=2)
-    # And a strand on either side of the face.
-    for s in (-1, 1):
+    # The locks at the front: from the parting over the temples, and down. The longer one lies on her shoulder.
+    def strand(path, colors):
         skin.part()
-        path = [("head", (0.090, 0.056, 1.725), 0.018), ("head", (0.108, 0.040, 1.645), 0.022), ("head", (0.102, 0.046, 1.565), 0.018), ("head", (0.088, 0.060, 1.50), 0.004)]
-        strips = [[skin.point(j, (s * (x + o), y - q, z)) for o, q in ((-w * 0.4, -w), (w * 0.8, 0), (-w * 0.4, w))] for j, (x, y, z), w in path]
-        for k, (above, below) in enumerate(zip(strips, strips[1:])):
-            for i in range(3):
-                j = (i + 1) % 3
+        rows = []
+        for joint, (x, y, z), (ax, ay), thick in path:
+            across, out = np.array([ax, ay, 0.0]), np.array([x, y + 0.01, 0.0])
+            out = out / np.linalg.norm(out)
+            centre = np.array([x, y, z])
+            rows.append([skin.point(joint, p) for p in (centre - across, centre + out * thick, centre + across, centre - out * thick * 0.5)])
+        for k, (above, below) in enumerate(zip(rows, rows[1:])):
+            for i in range(4):
+                j = (i + 1) % 4
                 corners = [above[i], above[j], below[j], below[i]]
-                skin.face(corners if s > 0 else corners[::-1], [HAIR_LIGHT if k < 2 else HAIR] * 4)
+                a, b, c = (skin.points[n] for n in corners[:3])
+                middle = np.mean([skin.points[n] for n in above + below], 0)
+                tint = [colors[k] * (1.0 if i < 2 else 0.8)] * 2 + [colors[k + 1] * (1.0 if i < 2 else 0.8)] * 2
+                outward = np.cross(b - a, c - a) @ (np.mean([skin.points[n] for n in corners], 0) - middle) > 0
+                skin.face(corners if outward else corners[::-1], tint if outward else tint[::-1])
+
+    strand([("head", (part + 0.012, 0.088, 1.788), (0.020, 0.0), 0.012), ("head", (0.066, 0.086, 1.752), (0.030, -0.022), 0.018), ("head", (0.105, 0.040, 1.690), (0.012, -0.030), 0.022),
+            ("head", (0.111, 0.030, 1.620), (0.010, -0.032), 0.020), ("head", (0.110, 0.034, 1.550), (0.014, -0.028), 0.020), ("head", (0.118, 0.044, 1.490), (0.004, -0.010), 0.006)],
+           [ROOTS, HAIR, HAIR_LIGHT, HAIR, HAIR_LIGHT, HAIR])
+    strand([("head", (part - 0.006, 0.086, 1.788), (0.016, 0.0), 0.012), ("head", (-0.082, 0.076, 1.750), (0.026, 0.024), 0.018), ("head", (-0.108, 0.038, 1.690), (0.012, 0.032), 0.024),
+            ("head", (-0.117, 0.034, 1.610), (0.014, 0.036), 0.026), ("head", (-0.118, 0.050, 1.530), (0.024, 0.030), 0.026), ("chest", (-0.126, 0.092, 1.440), (0.034, 0.022), 0.028),
+            ("chest", (-0.108, 0.150, 1.350), (0.036, 0.014), 0.026), ("chest", (-0.122, 0.176, 1.265), (0.026, 0.012), 0.020), ("chest", (-0.108, 0.180, 1.190), (0.004, 0.002), 0.005)],
+           [ROOTS, HAIR, HAIR_LIGHT, HAIR, HAIR_LIGHT, HAIR, HAIR_LIGHT, HAIR, HAIR_DARK])
+
+    # A thin braid from the parting to behind her right ear.
+    skin.part()
+    line = [(0.010, 0.086, 1.792), (0.058, 0.062, 1.785), (0.092, 0.022, 1.764), (0.112, -0.022, 1.742), (0.120, -0.062, 1.712)]
+    knots = []
+    for i, p in enumerate(line):
+        out = np.array([p[0], p[1], 0.06])
+        out, thick = out / np.linalg.norm(out), 0.013 if i % 2 else 0.008
+        knots.append([skin.point("head", q) for q in (np.array(p) + [0, 0, thick], np.array(p) + out * thick * 1.2, np.array(p) - [0, 0, thick])])
+    for i, (a, b) in enumerate(zip(knots, knots[1:])):
+        color = HAIR_LIGHT if i % 2 else HAIR
+        skin.face([b[0], b[1], a[1], a[0]], [HAIR_LIGHT, HAIR_LIGHT, color, color], 3)
+        skin.face([b[1], b[2], a[2], a[1]], [HAIR, HAIR_DARK, HAIR_DARK, HAIR], 3)
 
 
 def motions() -> list[tuple]:
@@ -282,10 +323,14 @@ def motions() -> list[tuple]:
     def pose(**turns):
         return {**rest, **turns}
 
+    # Upright, her weight on one leg and a hand at her belt; she looks around now and then.
+    def stands(breath, look, **turns):
+        return {**rest, "hips": (0, -6, 2.5), "chest": (3 + breath, 8, -2.5), "head": (-1 - breath * 0.6, -4 + look, 2), "leg_l": (9, 0, 7), "shin_l": (-9, 0, 0), "leg_r": (-2, 0, -4.5),
+                "shin_r": (0, 0, 0), "arm_l": (-20, 62, 34), "fore_l": (88, 0, 0), "arm_r": (5, 0, -9), "fore_r": (30, 0, 0), "stick": (-10, 0, 0), "hair": (-2, 0, 0), **turns}
+
     out.append(("Idle", True, [
-        (26, (0, 0, 0), pose(chest=(-1, 0, 0), head=(1, 0, 0), leg_l=(1, 0, 2), leg_r=(-1, 0, -2), hair=(0, 0, 0))),
-        (30, (0, 0, -0.006), pose(chest=(1.5, 0, 0), head=(-1, 3, 0), leg_l=(3, 0, 2), shin_l=(-3, 0, 0), leg_r=(1, 0, -2), shin_r=(-3, 0, 0), arm_l=(2, 0, 7), arm_r=(6, 0, -8),
-                                  hair=(-1, 0, 0), cape=(5, 0, 0)))]))
+        (28, (0.018, 0, -0.004), stands(0, 0)), (30, (0.018, 0, -0.008), stands(2.5, 0, cape=(5, 0, 0))), (16, (0.018, 0, -0.004), stands(0, 0)), (34, (0.020, 0, -0.007), stands(2, 20)),
+        (18, (0.018, 0, -0.004), stands(0, 18)), (30, (0.016, 0, -0.007), stands(2, -14, cape=(5, 0, 0)))]))
 
     def stride(leg, knee, arm, lean, bounce, twist, ticks, elbow, sway):
         """Half a cycle, and the same on the other side."""
@@ -404,3 +449,16 @@ def scene_motions() -> list[tuple]:
     reach = {**hang, "chest": (-14, 0, 0), "head": (6, 0, 0), "arm_l": (72, 6, 2), "fore_l": (14, 0, 0), "leg_l": (30, 0, 3), "shin_l": (-40, 0, 0), "leg_r": (-6, 0, -3), "shin_r": (-34, 0, 0)}
     out.append(("Reach", False, [(16, (0, 0, 0), hang), (18, (0, 0.05, -0.13), reach), (0, (0, 0.05, -0.135), {**reach, "chest": (-15, 0, 0)})]))
     return out
+
+
+def wake_motions() -> list[tuple]:
+    """On her back in the sand, and up from there."""
+    hang = {"arm_l": (0, 0, 6), "arm_r": (4, 0, -7), "fore_l": (14, 0, 0), "fore_r": (26, 0, 0), "stick": (-14, 0, 0), "cape": (4, 0, 0)}
+    back = {"hips": (88, 0, 0), "chest": (-2, 0, 0), "head": (-4, 0, 0), "arm_l": (-6, 0, 62), "fore_l": (34, 0, 0), "arm_r": (-8, 0, -48), "fore_r": (52, 0, 0), "leg_l": (2, 0, 9), "shin_l": (-6, 0, 0),
+            "leg_r": (14, 0, -6), "shin_r": (-34, 0, 0), "hair": (-6, 0, 0), "cape": (-4, 0, 0)}
+    sit = {"hips": (26, 0, 0), "chest": (-18, 0, 0), "head": (-6, 0, 0), "arm_l": (-46, 0, 16), "fore_l": (8, 0, 0), "arm_r": (-44, 0, -16), "fore_r": (8, 0, 0), "leg_l": (62, 0, 6), "shin_l": (-22, 0, 0),
+           "leg_r": (84, 0, -6), "shin_r": (-64, 0, 0), "hair": (2, 0, 0), "cape": (4, 0, 0)}
+    kneel = {"hips": (-14, 0, 0), "chest": (-16, 0, 0), "head": (6, 0, 0), "leg_l": (92, 0, 4), "shin_l": (-88, 0, 0), "leg_r": (4, 0, -4), "shin_r": (-96, 0, 0), "arm_l": (44, 0, 8), "fore_l": (36, 0, 0),
+             "arm_r": (10, 0, -12), "fore_r": (24, 0, 0), "hair": (-10, 0, 0), "cape": (2, 0, 0)}
+    return [("OnBack", True, [(44, (0, 0, -0.79), back), (44, (0, 0, -0.785), {**back, "chest": (0, 0, 0)})]),
+            ("SitUp", False, [(8, (0, 0, -0.79), back), (22, (0, 0.02, -0.76), sit), (16, (0, 0.02, -0.75), {**sit, "head": (-2, 26, 0)}), (20, (0, 0.10, -0.42), kneel), (0, (0, 0, 0), hang)])]

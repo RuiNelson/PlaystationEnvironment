@@ -141,6 +141,19 @@ void prepare();
 void leave();
 } // namespace jaguarFight
 
+/// She wakes on the beach: seen from above, then her face from very near, and then she gets up.
+namespace awakening {
+/// False when the player has left it out.
+void play();
+/// While only her face is shown, nothing else is drawn.
+bool alone();
+/// What has to come from the disc for the next shot, without waiting for it; and what has to be there now.
+u32  packsNear();
+u32  packsNeeded();
+/// Once a picture, after draw::begin().
+void draw();
+} // namespace awakening
+
 /// The two scenes in the ravine: it comes out of the ground, and it is set free.
 namespace ravine {
 void meet();

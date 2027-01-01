@@ -57,6 +57,7 @@ can run it. `native/` and `ps1/` are the two machines below `hw/`.
 | `engine/world.hpp` | the island's ground and things: to draw, to stand on, to run into |
 | `engine/stream.hpp`, `packs.hpp` | what comes from the disc while the game goes on |
 | `engine/body.hpp` | somebody with a skeleton, whose movements blend; some of them can be borrowed from a pack |
+| `engine/portrait.hpp` | somebody from very near, with expressions: some 2,200 polygons in the game's own light |
 | `engine/image.hpp` | the one texture there is at a time, with several sets of colours |
 | `engine/follower.hpp`, `text.hpp`, `sparks.hpp` | the camera behind her; letters and meters; dust, drops and light |
 | `engine/audio.hpp` | sounds from places, the island's noises, short phrases of notes, music that repeats itself |
@@ -76,10 +77,10 @@ can run it. `native/` and `ps1/` are the two machines below `hw/`.
 The meters show how much of a picture's time the CPU and the GPU take. On the console that is
 measured. On a PC it is worked out from what was drawn (`native/meter.cpp`).
 
-On Beetle PSX no picture of a whole game was late but for three waits for the disc behind a black one: 11,585 of
-them, played by the game itself. The jaguar's fight and scenes take 91% of the CPU's time at most. `tools/survey.py`
+On Beetle PSX no picture of a whole game was late but for three waits for the disc behind a black one: 10,840 of
+them, played by the game itself. The jaguar's fight and scenes take 94% of the CPU's time at most. `tools/survey.py`
 tells how to measure it everywhere: from 753 places in eight directions, by day and by night, no picture was late either.
-The CPU was busy for 94% of the time at most and the GPU for 61%; in 99 of 100 views it was less than 86% and 51%.
+The CPU was busy for 96% of the time at most and the GPU for 62%; in 99 of 100 views it was less than 88% and 52%.
 It has not run on a real console. `tools/profiler.py` tells where the time goes.
 
 ## What comes from the disc on the way
@@ -93,6 +94,7 @@ is read while the game goes on, and makes room again when she is far away:
 | `PROPS.BIN`: wreck, spring, night flowers, trunk, ship | a pack for each | what is near |
 | `ANIMALS.BIN`: crab, snake, bat, jaguar | a pack for each; the jaguar's is 52 KB, with its texture | those that live within 95 m |
 | and the movements of the jaguar's two scenes | a pack of 8 KB | before the first scene, and from the last part of the fight on |
+| `PORTRAIT.BIN`: her head as she wakes, and the texture of its hair | one pack of 134 KB | only then, in the place that is the jaguar's later |
 | `SOUND.BIN`: coast, day, night, storm, jaguar | a set for each, up to 34 KB | two sets, in sound memory |
 
 - **It never decides what happens.** How soon something comes is different each time. The nine regions around her
@@ -108,6 +110,22 @@ A new game, a rest far away and the title wait for the disc, behind a black pict
 
 This is made for an island that grows: regions need no more memory however many there are. The one there is now
 would fit into memory as a whole. The grid can become 1 km wide before the numbers for the far view run out.
+
+## Her awakening
+
+`game/src/awakening.cpp` has three shots. While she lies on the sand, seen from above, the detailed model of her head comes
+from the disc, and the texture of its hair goes to VRAM a few lines with each picture. Then her face is shown, and nothing
+else is drawn: so it can have more polygons than a whole view of the island. When she gets up its memory is free again.
+
+It is made and lit like everybody in the game: polygons with colours, and the sun of the hour. Only her hair has a texture,
+of 16 colours, whose first one is nothing, so that the locks end in single strands. Lids, brows, mouth, head and eyes move.
+
+`blender/portrait.py` makes the model and paints the hair; `blender/awakening.py` has the shape of her head and its
+expressions. The head is from Blender's Human Base Meshes (CC0), see `blender/head/`. To make the file again:
+
+```bash
+blender -b --factory-startup -P blender/portrait.py
+```
 
 ## Sound
 
@@ -158,6 +176,7 @@ blender -b --factory-startup -P examples/lost_island/blender/build_assets.py -- 
 | `island.py` | the island's shape, its colours, places, and what grows where |
 | `props.py` | trees, plants, rocks, the wreck |
 | `beatriz.py`, `creatures.py` | Maria Beatriz and the animals, and how they move |
+| `awakening.py`, `portrait.py`, `head/` | her detailed face, and the head that it was made from |
 | `mesh.py`, `skin.py`, `pack.py` | shapes, skeletons, and the files' formats |
 
 The letters are font8x8, which is in the public domain.
